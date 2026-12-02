@@ -32,6 +32,7 @@ final meterAssignmentsProvider = StreamProvider<List<MeterAssignment>>((ref) {
       .where('roundId', isEqualTo: round['roundId'])
       .where('readerUid', isEqualTo: uid)
       .where('generatorId', isEqualTo: ref.watch(tenantIdProvider))
+      .limit(100)
       .autoSnapshots(ref)
       .map((s) =>
           s.docs.map((d) => MeterAssignment.fromMap(d.id, d.data())).toList());

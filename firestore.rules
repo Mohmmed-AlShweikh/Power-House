@@ -54,13 +54,10 @@ service cloud.firestore {
     }
     function canEnroll(data, uid) {
       return signed() && request.auth.uid == uid && verifiedEmail(data) && validUser(data) && data.credentialVersion == 2 &&
-        ((data.role == 'generator_owner' && data.generatorId != 'default' &&
-          data.subscriptionStatus == 'active' &&
-          getAfter(genPath(data.generatorId)).data.ownerUid == uid &&
-          getAfter(genPath(data.generatorId)).data.status == 'pending') ||
-         (data.role == 'user' && data.subscriptionStatus == 'inactive' && generatorAvailable(data.generatorId) &&
-          get(/databases/$(database)/documents/generatorDirectory/$(data.generatorId)).data.status == 'approved' &&
-          get(/databases/$(database)/documents/generatorDirectory/$(data.generatorId)).data.subscriptionStatus == 'active'));
+        data.role == 'generator_owner' && data.generatorId != 'default' &&
+        data.subscriptionStatus == 'active' &&
+        getAfter(genPath(data.generatorId)).data.ownerUid == uid &&
+        getAfter(genPath(data.generatorId)).data.status == 'pending';
     }
     match /billShares/{id} {
       allow read: if cycleOwner(resource.data);
@@ -88,18 +85,45 @@ service cloud.firestore {
 
     function cycleOwner(data) { return owner() && same(data); }
     function cycleOwn(data) { return approved() && consumer(me()) && same(data) && data.userId == request.auth.uid; }
+    match /generators/{generatorId}/consumers/{number} {
+      allow get: if superAdmin() || ((owner() || reader()) && gid(me()) == generatorId);
+      allow list: if superAdmin();
+      allow create: if superAdmin() && request.resource.data.keys().hasOnly(['name','subscriptionNumber','generatorId','qrToken','createdAt']) &&
+        request.resource.data.generatorId == generatorId && request.resource.data.subscriptionNumber == number &&
+        request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 120 &&
+        request.resource.data.qrToken.matches('^[A-Za-z0-9_-]{22}$') && request.resource.data.createdAt == request.time;
+    }
+    match /qrIndex/{token} {
+      allow get: if superAdmin() || ((owner() || reader()) && same(resource.data));
+      allow create: if superAdmin() && token.matches('^[A-Za-z0-9_-]{22}$') &&
+        request.resource.data.keys().hasOnly(['generatorId','subscriptionNumber','subscriberId']);
+    }
     match /billingSubscribers/{id} {
       allow get: if cycleOwner(resource.data) || (owner() && !exists(/databases/$(database)/documents/billingSubscribers/$(id)));
-      allow list: if cycleOwner(resource.data);
-      allow create, update: if cycleOwner(request.resource.data) && (!exists(/databases/$(database)/documents/billingSubscribers/$(id)) || same(resource.data)) && request.resource.data.keys().hasOnly(['generatorId','name','phone','address','number','previousMilli','averageMilli','recentDifferences','readerUid','userId','active','lastRoundId','linkPending']) && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 120 && request.resource.data.phone is string && request.resource.data.phone.size() <= 32 && request.resource.data.address is string && request.resource.data.address.size() <= 240 && request.resource.data.number is string && request.resource.data.previousMilli is int && request.resource.data.previousMilli >= 0 && request.resource.data.previousMilli <= 1000000000 && request.resource.data.averageMilli is int && request.resource.data.recentDifferences is list && request.resource.data.recentDifferences.size() <= 3 && request.resource.data.readerUid is string && request.resource.data.active is bool && request.resource.data.get('linkPending',false) is bool && (request.resource.data.userId == '' || consumerMember(request.resource.data.userId, gid(me())));
+      allow list: if superAdmin() || cycleOwner(resource.data);
+      allow create: if superAdmin() && id.matches('^import_.*$') &&
+        request.resource.data.keys().hasOnly(['generatorId','name','phone','address','number','previousMilli','averageMilli','recentDifferences','readerUid','userId','active','lastRoundId','linkPending']) &&
+        request.resource.data.generatorId is string && request.resource.data.readerUid is string &&
+        request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 120 &&
+        request.resource.data.number is string && request.resource.data.number.size() > 0 && request.resource.data.number.size() <= 80 &&
+        request.resource.data.userId == '' && request.resource.data.phone == '' && request.resource.data.address == '' &&
+        request.resource.data.previousMilli == 0 && request.resource.data.averageMilli == 0 &&
+        request.resource.data.recentDifferences == [] && request.resource.data.lastRoundId == '' &&
+        request.resource.data.active == true && request.resource.data.linkPending == false;
+      allow create, update: if cycleOwner(request.resource.data) && (!exists(/databases/$(database)/documents/billingSubscribers/$(id)) || same(resource.data)) && request.resource.data.keys().hasOnly(['generatorId','name','phone','address','number','previousMilli','averageMilli','recentDifferences','readerUid','userId','active','lastRoundId','linkPending']) && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 120 && request.resource.data.phone is string && request.resource.data.phone.size() <= 32 && request.resource.data.address is string && request.resource.data.address.size() <= 240 && request.resource.data.number is string && request.resource.data.previousMilli is int && request.resource.data.previousMilli >= 0 && request.resource.data.previousMilli <= 1000000000 && request.resource.data.averageMilli is int && request.resource.data.recentDifferences is list && request.resource.data.recentDifferences.size() <= 3 && request.resource.data.readerUid is string && request.resource.data.active is bool && request.resource.data.get('linkPending',false) is bool && ((resource == null && request.resource.data.userId == '') ||
+        (resource != null && request.resource.data.userId == resource.data.userId &&
+          request.resource.data.get('linkPending',false) == resource.data.get('linkPending',false)));
+    }
+    match /subscriptionUnlinkAudit/{id} {
+      allow read: if cycleOwner(resource.data);
     }
     match /billingLinks/{uid} {
       allow get: if (signed() && uid == request.auth.uid) || (owner() && consumerMember(uid,gid(me())));
-      allow create: if cycleOwner(request.resource.data) && consumerMember(uid,gid(me())) && getAfter(/databases/$(database)/documents/billingSubscribers/$(request.resource.data.subscriberId)).data.userId == uid && request.resource.data.keys().hasOnly(['generatorId','subscriberId']);
+
     }
     match /billingRounds/{id} {
       allow read: if cycleOwner(resource.data);
-      allow create, update: if cycleOwner(request.resource.data) && (!exists(/databases/$(database)/documents/billingRounds/$(id)) || same(resource.data)) && request.resource.data.keys().hasOnly(['generatorId','status','date','cycleDays','settings','subscriberIds','createdBy']) && request.resource.data.status in ['preparing','open','closing','closed','cancelled'] && validEpoch(request.resource.data.date) && request.resource.data.cycleDays is int && request.resource.data.settings is map && request.resource.data.subscriberIds is list && request.resource.data.subscriberIds.size() <= 1000 && request.resource.data.createdBy == request.auth.uid && (request.resource.data.status != 'cancelled' || (resource.data.status == 'preparing' && resource.data.subscriberIds.size()>0 && !exists(/databases/$(database)/documents/cycleBills/$(id + '_' + resource.data.subscriberIds[0])) && getAfter(/databases/$(database)/documents/readerRounds/$(gid(me()))).data.status == 'cancelled'));
+      allow create, update: if cycleOwner(request.resource.data) && (!exists(/databases/$(database)/documents/billingRounds/$(id)) || same(resource.data)) && request.resource.data.keys().hasOnly(['generatorId','status','date','cycleDays','settings','subscriberIds','createdBy']) && request.resource.data.status in ['preparing','open','closing','closed','cancelled'] && validEpoch(request.resource.data.date) && request.resource.data.cycleDays is int && request.resource.data.settings is map && request.resource.data.subscriberIds is list && request.resource.data.subscriberIds.size() <= 10000 && request.resource.data.createdBy == request.auth.uid && (request.resource.data.status != 'cancelled' || (resource.data.status == 'preparing' && resource.data.subscriberIds.size()>0 && !exists(/databases/$(database)/documents/cycleBills/$(id + '_' + resource.data.subscriberIds[0])) && getAfter(/databases/$(database)/documents/readerRounds/$(gid(me()))).data.status == 'cancelled'));
     }
     match /readingCorrections/{id} {
       allow read: if cycleOwner(resource.data);
@@ -109,13 +133,36 @@ service cloud.firestore {
     match /cycleBills/{id} {
       allow get: if cycleOwner(resource.data) || (cycleOwn(resource.data) && resource.data.published == true) || (owner() && !exists(/databases/$(database)/documents/cycleBills/$(id)) && same(get(/databases/$(database)/documents/meterAssignments/$(id)).data));
       allow list: if cycleOwner(resource.data) || (cycleOwn(resource.data) && resource.data.published == true);
-      allow create: if cycleOwner(request.resource.data) && financeOpen(gid(me())) && money(request.resource.data) && id == request.resource.data.roundId + '_' + request.resource.data.subscriberId && request.resource.data.paidAgorot == 0 && request.resource.data.paymentSequence == 0 && request.resource.data.pendingPaymentId == '' && request.resource.data.published == false && request.resource.data.snapshot is map && request.resource.data.snapshot.amountAgorot == request.resource.data.amountAgorot;
-      allow update: if (cycleOwner(resource.data) && same(request.resource.data) && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['amountAgorot','paidAgorot']) || financeOpen(gid(me()))) && money(request.resource.data) && request.resource.data.generatorId == resource.data.generatorId && request.resource.data.subscriberId == resource.data.subscriberId && request.resource.data.roundId == resource.data.roundId) ||
+      allow create: if cycleOwner(request.resource.data) && financeOpen(gid(me())) && money(request.resource.data) && request.resource.data.userId == get(/databases/$(database)/documents/billingSubscribers/$(request.resource.data.subscriberId)).data.userId && id == request.resource.data.roundId + '_' + request.resource.data.subscriberId && request.resource.data.paidAgorot == 0 && request.resource.data.paymentSequence == 0 && request.resource.data.pendingPaymentId == '' && request.resource.data.published == false && request.resource.data.snapshot is map && request.resource.data.snapshot.amountAgorot == request.resource.data.amountAgorot;
+      allow update: if (cycleOwner(resource.data) && same(request.resource.data) && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['amountAgorot','paidAgorot']) || financeOpen(gid(me()))) && money(request.resource.data) && request.resource.data.generatorId == resource.data.generatorId && request.resource.data.userId == resource.data.userId && request.resource.data.subscriberId == resource.data.subscriberId && request.resource.data.roundId == resource.data.roundId) ||
        (cycleOwn(resource.data) && resource.data.published == true && resource.data.pendingPaymentId == '' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pendingPaymentId','paymentSequence']) && request.resource.data.paymentSequence == resource.data.paymentSequence+1 && request.resource.data.pendingPaymentId == id + '_' + string(request.resource.data.paymentSequence) && getAfter(/databases/$(database)/documents/cyclePayments/$(request.resource.data.pendingPaymentId)).data.userId == request.auth.uid && getAfter(/databases/$(database)/documents/cyclePayments/$(request.resource.data.pendingPaymentId)).data.status == 'pending' && getAfter(/databases/$(database)/documents/cyclePayments/$(request.resource.data.pendingPaymentId)).data.billId == id);
     }
+    function assignedBalance(data, id) {
+      let active = get(/databases/$(database)/documents/readerRounds/$(gid(me()))).data;
+      let assignment = active.roundId + '_' + id;
+      return same(data) && active.status == 'open' &&
+        get(/databases/$(database)/documents/meterAssignments/$(assignment)).data.readerUid == request.auth.uid;
+    }
+    function assignLastReading(data, id) {
+      let readingId = data.lastReadingRoundId + '_' + id;
+      let reading = getAfter(/databases/$(database)/documents/meterReadings/$(readingId)).data;
+      return assignedBalance(resource.data, id) &&
+        data.diff(resource.data).affectedKeys().hasOnly(['lastReadingMilli','lastReadingRoundId']) &&
+        reading.get('lockedByReader', false) && reading.updatedAt == request.time &&
+        data.lastReadingMilli == reading.currentMilli && reading.updatedBy == request.auth.uid;
+    }
     match /accountBalances/{id} {
+      allow get: if reader() && assignedBalance(resource.data, id);
+      allow update: if reader() && assignLastReading(request.resource.data, id);
+      allow create: if superAdmin() && id.matches('^import_.*$') &&
+        request.resource.data.keys().hasOnly(['generatorId','subscriberId','userId','billedAgorot','collectedAgorot']) &&
+        request.resource.data.generatorId is string && request.resource.data.subscriberId == id && request.resource.data.userId == '' &&
+        request.resource.data.billedAgorot == 0 && request.resource.data.collectedAgorot == 0;
       allow read: if cycleOwner(resource.data) || cycleOwn(resource.data);
-      allow create, update: if cycleOwner(request.resource.data) && financeOpen(gid(me())) && (!exists(/databases/$(database)/documents/accountBalances/$(id)) || same(resource.data)) && request.resource.data.keys().hasOnly(['generatorId','subscriberId','userId','billedAgorot','collectedAgorot']) && request.resource.data.subscriberId == id && request.resource.data.billedAgorot is int && request.resource.data.billedAgorot >= 0 && request.resource.data.collectedAgorot is int && request.resource.data.collectedAgorot >= 0 && request.resource.data.collectedAgorot <= request.resource.data.billedAgorot;
+      allow create, update: if cycleOwner(request.resource.data) && financeOpen(gid(me())) && (!exists(/databases/$(database)/documents/accountBalances/$(id)) || same(resource.data)) && request.resource.data.keys().hasOnly(['generatorId','subscriberId','userId','billedAgorot','collectedAgorot','lastReadingMilli','lastReadingRoundId']) && request.resource.data.subscriberId == id &&
+        ((resource == null && request.resource.data.userId == '') ||
+          (resource != null && request.resource.data.userId == resource.data.userId)) &&
+        request.resource.data.billedAgorot is int && request.resource.data.billedAgorot >= 0 && request.resource.data.collectedAgorot is int && request.resource.data.collectedAgorot >= 0 && request.resource.data.collectedAgorot <= request.resource.data.billedAgorot;
     }
     function paymentValid(data) {
       let bill=get(/databases/$(database)/documents/cycleBills/$(data.billId)).data;
@@ -124,7 +171,7 @@ service cloud.firestore {
     match /cyclePayments/{id} {
       allow read: if cycleOwner(resource.data) || cycleOwn(resource.data);
       allow create: if (cycleOwner(request.resource.data) || (cycleOwn(request.resource.data) && get(/databases/$(database)/documents/cycleBills/$(request.resource.data.billId)).data.published == true)) && paymentValid(request.resource.data) && getAfter(/databases/$(database)/documents/cycleBills/$(request.resource.data.billId)).data.pendingPaymentId == id;
-      allow update: if (cycleOwner(resource.data) && resource.data.userId == '' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['userId']) && consumerMember(request.resource.data.userId,gid(me())) && request.resource.data.userId == get(/databases/$(database)/documents/cycleBills/$(resource.data.billId)).data.userId) || (cycleOwner(resource.data) && financeOpen(gid(me())) && resource.data.status == 'approved' && request.resource.data.status == 'reversed' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reversalReason','reversedBy','reversedAt']) && request.resource.data.reversedBy == request.auth.uid && request.resource.data.reversedAt == request.time && request.resource.data.reversalReason is string && request.resource.data.reversalReason.size()>0 && request.resource.data.reversalReason.size()<=500 && getAfter(/databases/$(database)/documents/cycleBills/$(resource.data.billId)).data.paidAgorot == get(/databases/$(database)/documents/cycleBills/$(resource.data.billId)).data.paidAgorot - resource.data.amountAgorot) || cycleOwner(resource.data) && financeOpen(gid(me())) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reason','reviewedBy','reviewedAt']) && resource.data.status == 'pending' && request.resource.data.status in ['approved','rejected'] && request.resource.data.reviewedBy == request.auth.uid && request.resource.data.reviewedAt == request.time && request.resource.data.reason is string && request.resource.data.reason.size() <= 500 && (request.resource.data.status == 'approved' || request.resource.data.reason.size()>0) && getAfter(/databases/$(database)/documents/cycleBills/$(resource.data.billId)).data.pendingPaymentId == '' && getAfter(/databases/$(database)/documents/cycleBills/$(resource.data.billId)).data.paidAgorot == get(/databases/$(database)/documents/cycleBills/$(resource.data.billId)).data.paidAgorot + (request.resource.data.status == 'approved' ? resource.data.amountAgorot : 0);
+      allow update: if (cycleOwner(resource.data) && financeOpen(gid(me())) && resource.data.status == 'approved' && request.resource.data.status == 'reversed' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reversalReason','reversedBy','reversedAt']) && request.resource.data.reversedBy == request.auth.uid && request.resource.data.reversedAt == request.time && request.resource.data.reversalReason is string && request.resource.data.reversalReason.size()>0 && request.resource.data.reversalReason.size()<=500 && getAfter(/databases/$(database)/documents/cycleBills/$(resource.data.billId)).data.paidAgorot == get(/databases/$(database)/documents/cycleBills/$(resource.data.billId)).data.paidAgorot - resource.data.amountAgorot) || cycleOwner(resource.data) && financeOpen(gid(me())) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reason','reviewedBy','reviewedAt']) && resource.data.status == 'pending' && request.resource.data.status in ['approved','rejected'] && request.resource.data.reviewedBy == request.auth.uid && request.resource.data.reviewedAt == request.time && request.resource.data.reason is string && request.resource.data.reason.size() <= 500 && (request.resource.data.status == 'approved' || request.resource.data.reason.size()>0) && getAfter(/databases/$(database)/documents/cycleBills/$(resource.data.billId)).data.pendingPaymentId == '' && getAfter(/databases/$(database)/documents/cycleBills/$(resource.data.billId)).data.paidAgorot == get(/databases/$(database)/documents/cycleBills/$(resource.data.billId)).data.paidAgorot + (request.resource.data.status == 'approved' ? resource.data.amountAgorot : 0);
     }
 
     function reader() {
@@ -163,7 +210,7 @@ service cloud.firestore {
     }
     match /readerRounds/{id} {
       allow read: if (owner() || reader()) && gid(me()) == id;
-      allow create, update: if owner() && gid(me()) == id && request.resource.data.keys().hasOnly(['generatorId','roundId','status','date','cycleDays']) && request.resource.data.generatorId == id && request.resource.data.roundId is string && request.resource.data.status in ['preparing','open','closing','closed','cancelled'] && validEpoch(request.resource.data.date) && request.resource.data.cycleDays is int && (request.resource.data.status != 'cancelled' || (resource.data.status == 'preparing' && getAfter(/databases/$(database)/documents/billingRounds/$(request.resource.data.roundId)).data.status == 'cancelled'));
+      allow create, update: if owner() && gid(me()) == id && request.resource.data.keys().hasOnly(['generatorId','roundId','status','date','cycleDays','settings','lastClosedDate']) && request.resource.data.generatorId == id && request.resource.data.roundId is string && request.resource.data.status in ['preparing','open','closing','closed','cancelled'] && validEpoch(request.resource.data.date) && request.resource.data.cycleDays is int && (!request.resource.data.keys().hasAny(['lastClosedDate']) || validEpoch(request.resource.data.lastClosedDate)) && (request.resource.data.status != 'cancelled' || (resource.data.status == 'preparing' && getAfter(/databases/$(database)/documents/billingRounds/$(request.resource.data.roundId)).data.status == 'cancelled'));
     }
     match /meterAssignments/{id} {
       allow get: if (owner() && (!exists(/databases/$(database)/documents/meterAssignments/$(id)) || same(resource.data))) || (reader() && same(resource.data) && resource.data.readerUid == request.auth.uid && openRound(resource.data));
@@ -174,19 +221,57 @@ service cloud.firestore {
       let row=get(/databases/$(database)/documents/meterAssignments/$(id)).data;
       return reader() && same(data) && data.roundId == row.roundId && data.readerUid == request.auth.uid && row.readerUid == request.auth.uid && openRound(data);
     }
+    function draftValid(data) {
+      let draft = data.get('draftBill', {});
+      let active = get(/databases/$(database)/documents/readerRounds/$(data.generatorId)).data;
+      let settings = active.get('settings', {});
+      let account = get(/databases/$(database)/documents/accountBalances/$(data.subscriberId)).data;
+      let difference = data.currentMilli - data.previousMilli;
+      let units = difference >= settings.get('minimumUnitsMilli', 0) ? difference : settings.minimumUnitsMilli;
+      let numerator = units * settings.get('priceAgorot', 0);
+      let remainder = numerator % 100000;
+      let rounded = (numerator - remainder) / 1000 +
+        (remainder >= settings.get('roundingThresholdAgorot', 50) * 1000 ? 100 : 0);
+      return !data.keys().hasAny(['draftBill']) ||
+        (data.get('lockedByReader', false) && draft is map &&
+        draft.keys().hasOnly(['status','differenceMilli','priceAgorot','amountAgorot','previousBalanceAgorot','totalAgorot']) &&
+        draft.status == 'draft' && draft.differenceMilli == difference &&
+        draft.priceAgorot == settings.priceAgorot && draft.amountAgorot == rounded &&
+        draft.previousBalanceAgorot == account.billedAgorot - account.collectedAgorot &&
+        draft.totalAgorot == draft.amountAgorot + draft.previousBalanceAgorot);
+    }
+    function legacyReaderRound(data) {
+      let active = get(/databases/$(database)/documents/readerRounds/$(data.generatorId)).data;
+      return !active.keys().hasAny(['settings']);
+    }
+    function validLockedReading(data) {
+      let state = getAfter(/databases/$(database)/documents/accountBalances/$(data.subscriberId)).data;
+      let active = get(/databases/$(database)/documents/readerRounds/$(data.generatorId)).data;
+      return state.lastReadingRoundId == data.roundId && state.lastReadingMilli == data.currentMilli &&
+        (!active.keys().hasAny(['settings']) || data.keys().hasAny(['draftBill']));
+    }
     function validReading(data, id) {
       let row=get(/databases/$(database)/documents/meterAssignments/$(id)).data;
-      return data.keys().hasOnly(['generatorId','roundId','subscriberId','readerUid','previousMilli','currentMilli','confirmedJump','updatedBy','updatedAt','newMeter','startingMilli','reason']) &&
+      return data.keys().hasOnly(['generatorId','roundId','subscriberId','readerUid','previousMilli','currentMilli','confirmedJump','updatedBy','updatedAt','newMeter','startingMilli','reason','lockedByReader','photoUrl','draftBill']) &&
         id == data.roundId + '_' + data.subscriberId && data.generatorId == row.generatorId && data.roundId == row.roundId && data.previousMilli == row.previousMilli && data.readerUid == row.readerUid &&
         data.currentMilli is int && data.currentMilli >= 0 && data.currentMilli <= 1000000000 && data.updatedBy == request.auth.uid && data.updatedAt == request.time && data.confirmedJump is bool &&
         (data.currentMilli >= data.previousMilli || (owner() && data.get('newMeter',false) == true && data.startingMilli is int && data.startingMilli >= 0 && data.currentMilli >= data.startingMilli && data.reason is string && data.reason.size() > 0)) &&
         (owner() || (!data.get('newMeter',false) && !data.keys().hasAny(['startingMilli','reason']))) &&
+        (!data.keys().hasAny(['draftBill']) || draftValid(data)) &&
+        (!data.get('lockedByReader', false) || validLockedReading(data)) &&
+        (!data.keys().hasAny(['lockedByReader']) || data.lockedByReader == true) &&
+        (!data.keys().hasAny(['photoUrl']) || (data.get('lockedByReader', false) == true &&
+          data.photoUrl is string && data.photoUrl.size() <= 2048 &&
+          data.photoUrl.matches('^https://firebasestorage[.]googleapis[.]com/.*'))) &&
         (row.averageMilli == 0 || data.currentMilli - data.previousMilli <= row.averageMilli * 3 || data.confirmedJump);
     }
     match /meterReadings/{id} {
       allow get: if (owner() && same(get(/databases/$(database)/documents/meterAssignments/$(id)).data)) || (reader() && assigned(get(/databases/$(database)/documents/meterAssignments/$(id)).data,id));
       allow list: if (owner() && same(resource.data)) || assigned(resource.data,id);
-      allow create, update: if ((owner() && same(request.resource.data) && openRound(request.resource.data)) || assigned(request.resource.data,id)) && validReading(request.resource.data,id);
+      allow create: if ((owner() && same(request.resource.data) && openRound(request.resource.data)) || (assigned(request.resource.data,id) && (request.resource.data.get('lockedByReader',false) || legacyReaderRound(request.resource.data)))) && validReading(request.resource.data,id);
+      allow update: if ((owner() && same(request.resource.data) && openRound(request.resource.data)) ||
+        (assigned(request.resource.data,id) && legacyReaderRound(request.resource.data) && !resource.data.get('lockedByReader',false) &&
+          !request.resource.data.get('lockedByReader',false))) && validReading(request.resource.data,id);
     }
 
     match /users/{uid} {
@@ -203,9 +288,13 @@ service cloud.firestore {
             'rejectionReason']) &&
           request.resource.data.get('ampereLimit', 0) is int && request.resource.data.get('ampereLimit', 0) >= 0 &&
           request.resource.data.get('rejectionReason', '') is string && request.resource.data.get('rejectionReason', '').size() <= 500 &&
-          request.resource.data.status in ['pending', 'approved', 'rejected', 'suspended'] &&
+          resource.data.status in ['approved','suspended'] &&
+          request.resource.data.status in ['approved','suspended'] &&
           (!(request.resource.data.status in ['rejected','suspended']) || request.resource.data.get('rejectionReason','').size()>0) &&
-          request.resource.data.subscriptionStatus in ['active', 'inactive']));
+          request.resource.data.subscriptionStatus in ['active', 'inactive'] &&
+          (!resource.data.get('subscriptionLinkRequired', false) ||
+           request.resource.data.subscriptionStatus != 'active' ||
+           exists(/databases/$(database)/documents/billingLinks/$(uid)))));
       allow delete: if superAdmin();
     }
     function validGeneratorState(data) {
@@ -250,7 +339,7 @@ service cloud.firestore {
         request.resource.data.unitName is string && request.resource.data.unitName.size() > 0 && request.resource.data.unitName.size() <= 24;
     }
     match /generatorDirectory/{id} {
-      allow read: if signed();
+      allow get: if signed() && (superAdmin() || gid(me()) == id);
       allow create, update: if superAdmin() &&
         request.resource.data.keys().hasAll(['name', 'sector', 'status', 'subscriptionStatus']) &&
         request.resource.data.keys().hasOnly(['name', 'sector', 'status', 'subscriptionStatus']) &&
@@ -339,17 +428,25 @@ service cloud.firestore {
         request.resource.data.dailyUsage >= 0);
       allow delete: if superAdmin();
     }
+    function paymentAlert(data, id) {
+      let payment = getAfter(/databases/$(database)/documents/cyclePayments/$(data.paymentId)).data;
+      return data.type == 'paymentSubmitted' && id == 'payment_' + data.paymentId &&
+        data.userId == get(genPath(gid(me()))).data.ownerUid &&
+        same(payment) && payment.status == 'pending' && payment.submittedAt == request.time &&
+        (owner() || payment.userId == request.auth.uid);
+    }
     match /alerts/{id} {
       allow read: if superAdmin() || (signed() && same(resource.data) && resource.data.userId == request.auth.uid);
-      allow create: if superAdmin() || (signed() && newTenant(request.resource.data) &&
-        request.resource.data.keys().hasOnly(['generatorId', 'userId', 'title', 'body', 'type', 'read', 'createdAt']) &&
+      allow create: if !(request.resource.data.type in ['newConsumerRequest', 'requestApproved', 'requestRejected']) &&
+        (superAdmin() || (signed() && newTenant(request.resource.data) &&
+        request.resource.data.keys().hasOnly(['generatorId', 'userId', 'title', 'body', 'type', 'read', 'createdAt', 'paymentId']) &&
         request.resource.data.read == false && validEpoch(request.resource.data.createdAt) &&
         request.resource.data.title is string && request.resource.data.title.size() <= 200 &&
         request.resource.data.body is string && request.resource.data.body.size() <= 4000 &&
         request.resource.data.type is string && member(request.resource.data.userId, gid(me())) &&
-        ((owner()) || (request.resource.data.userId == get(genPath(gid(me()))).data.ownerUid &&
-          ((me().status == 'pending' && request.resource.data.type == 'newConsumerRequest') ||
-           (approved() && request.resource.data.type == 'complaint')))));
+        ((request.resource.data.type == 'paymentSubmitted' && paymentAlert(request.resource.data, id)) ||
+        (owner() && request.resource.data.type != 'paymentSubmitted') || (request.resource.data.userId == get(genPath(gid(me()))).data.ownerUid &&
+          approved() && request.resource.data.type == 'complaint'))));
       allow update: if superAdmin() || (signed() && same(resource.data) && resource.data.userId == request.auth.uid &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']) && request.resource.data.read is bool);
       allow delete: if superAdmin() || (signed() && same(resource.data) && resource.data.userId == request.auth.uid);

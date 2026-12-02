@@ -210,22 +210,6 @@ class AuthNotifier extends StateNotifier<AuthState> {
     await _loadAndCheckProfile(user.uid);
   }
 
-  Future<void> enrollConsumer(String name, String gid,
-      {String phone = '', String idNumber = ''}) async {
-    final user = _auth.currentUser;
-    if (user == null || !credentials.verified) {
-      throw const CredentialFailure('تحقق من البريد أولاً');
-    }
-    await TenantStore(_db, () => user.uid).enrollConsumer(
-        uid: user.uid,
-        phone: phone,
-        name: name,
-        generatorId: gid,
-        idNumber: idNumber.isEmpty ? null : idNumber,
-        email: user.email!);
-    await _loadAndCheckProfile(user.uid);
-  }
-
   Future<void> updateProfile(
       {String? name, String? address, String? phone, String? idNumber}) async {
     final uid = state.user?.uid;

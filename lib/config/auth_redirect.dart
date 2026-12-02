@@ -17,12 +17,18 @@ String? authRedirect({
     return path == '/splash' ? null : '/splash';
   }
   if (loggedIn && needsRegistration) {
-    return {'/onboarding','/reader-join'}.contains(path) ? null : '/onboarding';
+    return {'/onboarding','/reader-join','/link-subscription'}.contains(path) ? null : '/onboarding';
   }
   if (loggedIn && accountError) {
     return path == '/account-status' ? null : '/account-status';
   }
   if (loggedIn && profile != null) {
+    if (profile.role == UserRole.consumer &&
+        profile.approvalStatus != ApprovalStatus.suspended &&
+        (profile.approvalStatus != ApprovalStatus.approved ||
+         profile.subscriptionUnlinked)) {
+      return path == '/link-subscription' ? null : '/link-subscription';
+    }
     if (profile.role != UserRole.superAdmin) {
       if (profile.approvalStatus != ApprovalStatus.approved ||
           (profile.role == UserRole.consumer &&
@@ -41,13 +47,14 @@ String? authRedirect({
       UserRole.meterReader => '/reader',
     };
     final allowed = profile.role == UserRole.superAdmin
-        ? <String>{'/super_admin', '/generator-requests'}
+        ? <String>{'/super_admin', '/generator-requests', '/subscriber-import'}
         : <String>{
             correctPath,
             if (profile.role == UserRole.admin) ...['/billing-settings','/meter-staff','/rounds','/finance','/distribution']
           };
     if(profile.role == UserRole.admin && (path.startsWith('/round/') || path.startsWith('/bill-sharing/') || path == '/cycle-statement')) return null;
-    if(profile.role == UserRole.consumer && path == '/cycle-statement') return null;
+    if(profile.role == UserRole.consumer && {'/cycle-statement', '/link-subscription'}.contains(path)) return null;
+    if (profile.role == UserRole.meterReader && path.startsWith('/reader/subscriber/')) return null;
     return allowed.contains(path) ? null : correctPath;
   } else if (!loading &&
       path != '/login' &&

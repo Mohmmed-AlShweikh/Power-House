@@ -1,0 +1,30 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signed() {
+      return request.auth != null && request.auth.token.get('email_verified', false) == true;
+    }
+    function profile() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+    }
+    function owner(generatorId) {
+      let user = profile();
+      return user.generatorId == generatorId && user.status == 'approved' &&
+        user.role in ['generator_owner', 'admin'];
+    }
+    function reader(generatorId, readingId, uid) {
+      let user = profile();
+      let row = firestore.get(/databases/(default)/documents/meterAssignments/$(readingId)).data;
+      return request.auth.uid == uid && user.generatorId == generatorId &&
+        user.status == 'approved' && user.role == 'meter_reader' &&
+        row.generatorId == generatorId && row.readerUid == uid;
+    }
+    match /meterPhotos/{generatorId}/{readingId}/{uid}/{filename} {
+      allow get: if signed() && (owner(generatorId) || reader(generatorId, readingId, uid));
+      allow create: if signed() && reader(generatorId, readingId, uid) &&
+        filename.matches('^[A-Za-z0-9]+[.]jpg$') &&
+        request.resource.contentType == 'image/jpeg' &&
+        request.resource.size > 0 && request.resource.size <= 2 * 1024 * 1024;
+    }
+  }
+}

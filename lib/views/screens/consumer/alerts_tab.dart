@@ -173,9 +173,7 @@ class _AlertCard extends StatelessWidget {
         AlertType.newSubscriber => Theme.of(context).colorScheme.primary,
         AlertType.complaint => PortalTone.warning.colors(context).$1,
         AlertType.newOwnerRequest => Theme.of(context).colorScheme.primary,
-        AlertType.newConsumerRequest => Theme.of(context).colorScheme.primary,
-        AlertType.requestApproved => PortalTone.success.colors(context).$1,
-        AlertType.requestRejected => PortalTone.danger.colors(context).$1,
+        AlertType.paymentSubmitted ||
         AlertType.passwordReset => PortalTone.warning.colors(context).$1,
       };
 
@@ -251,9 +249,7 @@ class _AlertCard extends StatelessWidget {
         AlertType.newSubscriber => Icons.person_add,
         AlertType.complaint => Icons.report,
         AlertType.newOwnerRequest => Icons.person_add_alt_1,
-        AlertType.newConsumerRequest => Icons.person_add,
-        AlertType.requestApproved => Icons.check_circle,
-        AlertType.requestRejected => Icons.cancel,
+        AlertType.paymentSubmitted => Icons.payments_outlined,
         AlertType.passwordReset => Icons.lock_reset,
       };
 

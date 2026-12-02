@@ -75,6 +75,11 @@ class SuperAdminScreen extends ConsumerWidget {
                           ),
                         ),
                         IconButton(
+                          icon: const Icon(Icons.upload_file),
+                          tooltip: 'استيراد المشتركين',
+                          onPressed: () => context.push('/subscriber-import'),
+                        ),
+                        IconButton(
                           icon: Icon(Icons.bug_report,
                               color: Theme.of(context)
                                   .colorScheme

@@ -45,24 +45,10 @@ class NotificationService {
     await addAlert(userId: uid, title: title, body: body, type: type);
   }
 
-  Future<void> notifyAllAdminsNewConsumer() => _notifyOwner(
-      'طلب انضمام جديد',
-      'قام مستخدم جديد بتقديم طلب انضمام لمولدك، يرجى المراجعة.',
-      'newConsumerRequest');
   Future<void> notifyAdminNewComplaint(String consumerName) => _notifyOwner(
       'شكوى جديدة 📢',
       'قام $consumerName بتقديم شكوى جديدة، يرجى المراجعة.',
       'complaint');
-  Future<void> notifyUserApproved(String uid) => addAlert(
-      userId: uid,
-      title: 'تم قبول طلبك 🎉',
-      body: 'تم تفعيل حسابك بنجاح.',
-      type: 'requestApproved');
-  Future<void> notifyUserRejected(String uid) => addAlert(
-      userId: uid,
-      title: 'تحديث بشأن طلبك',
-      body: 'لم تتم الموافقة على طلب انضمامك.',
-      type: 'requestRejected');
   Future<void> notifyPasswordReset(String uid) => addAlert(
       userId: uid,
       title: 'تم تغيير كلمة المرور',

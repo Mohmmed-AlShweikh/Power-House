@@ -49,3 +49,24 @@ app.*.map.json
 **/firebase-debug.log
 **/firestore-debug.log
 **/ui-debug.log
+
+/functions/node_modules/
+
+# Local dependencies, demo artifacts and credentials
+node_modules/
+/demo/.work/
+/demo/output/
+*service-account*.json
+*serviceAccount*.json
+*adminsdk*.json
+*.key.json
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+!**/debug.keystore
+key.properties
+.env
+.env.*
+!.env.example

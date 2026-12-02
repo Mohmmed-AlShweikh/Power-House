@@ -173,8 +173,6 @@ void main() {
                   .overrideWith((ref) => Stream.value(<Complaint>[])),
               complaintsProvider
                   .overrideWith((ref) => Stream.value(<Complaint>[])),
-              pendingUsersProvider
-                  .overrideWith((ref) => Stream.value(<UserProfile>[])),
               alertsProvider('').overrideWith((ref) => Stream.value([
                     AppAlert(
                         id: 'demo',
@@ -210,6 +208,7 @@ void main() {
     await f.db.collection('billingSettings').doc('g').set(
         const BillingSettings(priceAgorot: 280, minimumUnitsMilli: 1500)
             .toMap());
+    final subscribers = <String>[];
     for (var i = 0; i < 8; i++) {
       await f.db.collection('users').doc('demo-$i').set({
         'name': names[i],
@@ -218,18 +217,19 @@ void main() {
         'subscriptionStatus': 'active',
         'generatorId': 'g'
       });
-      await f.owner.addSubscriber(
+      final subscriber = await f.owner.addSubscriber(
           name: names[i],
           phone: '',
           address: 'حي النور — شارع ${i + 1}',
           number: 'N-${101 + i}',
-          startingMilli: 100000 + i * 20000,
-          userId: 'demo-$i');
+          startingMilli: 100000 + i * 20000);
+      subscribers.add(subscriber);
+      await f.seedLink(subscriber, 'demo-$i');
     }
     final closed = await f.owner.openRound(DateTime(2026, 11, 5));
     for (var i = 0; i < 8; i++) {
       await f.owner
-          .ownerReading(closed, 'demo-$i', 125000 + i * 20000 + i * 1500);
+          .ownerReading(closed, subscribers[i], 125000 + i * 20000 + i * 1500);
     }
     await f.owner.closeRound(closed);
     await DistributionRepository(TenantStore(f.db, () => 'o')).publish(closed);
@@ -272,10 +272,10 @@ void main() {
       'inviteCode': 'DEMO'
     });
     for (var i = 0; i < 4; i++) {
-      await f.owner.assignReader('demo-$i', 'r');
+      await f.owner.assignReader(subscribers[i], 'r');
     }
     final open = await f.owner.openRound(DateTime(2026, 11, 15));
-    await f.owner.ownerReading(open, 'demo-0', 151000);
+    await f.owner.ownerReading(open, subscribers.first, 151000);
     for (final brightness in Brightness.values) {
       for (final entry in <String, Widget>{
         'finance': const FinanceScreen(),

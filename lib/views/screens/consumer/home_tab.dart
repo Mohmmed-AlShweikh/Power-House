@@ -235,9 +235,7 @@ class _AlertItem extends StatelessWidget {
         AlertType.newSubscriber => Icons.person_add,
         AlertType.complaint => Icons.report,
         AlertType.newOwnerRequest => Icons.person_add_alt_1,
-        AlertType.newConsumerRequest => Icons.person_add,
-        AlertType.requestApproved => Icons.check_circle,
-        AlertType.requestRejected => Icons.cancel,
+        AlertType.paymentSubmitted => Icons.payments_outlined,
         AlertType.passwordReset => Icons.lock_reset,
       };
 

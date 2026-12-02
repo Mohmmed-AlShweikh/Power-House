@@ -7,7 +7,7 @@ void main() {
       () async {
     final f = BillingFixture();
     await f.seed();
-    final rid = await f.closed(), id = '${rid}_c';
+    final rid = await f.closed(), id = '${rid}_${f.linkedId}';
     await f.owner.closeRound(rid);
     expect((await f.db.collection('cycleBills').get()).size, 1);
     final ref = f.db.collection('cycleBills').doc(id);
@@ -40,7 +40,7 @@ void main() {
     expect((await ref.get()).data()!['amountAgorot'], 30800);
     expect((await f.db.collection('readingCorrections').get()).size, 1);
     expect(
-        (await f.db.collection('accountBalances').doc('c').get())
+        (await f.db.collection('accountBalances').doc(f.linkedId).get())
             .data()!['billedAgorot'],
         30800);
   });
@@ -71,7 +71,7 @@ void main() {
             .data()['amountAgorot'],
         4200);
   });
-  test('manual subscriber account linking is unique and repairs prior invoices',
+  test('linked subscriber can see prior invoices',
       () async {
     final f = BillingFixture();
     await f.seed();
@@ -80,20 +80,11 @@ void main() {
     final rid = await f.owner.openRound(DateTime.utc(2026, 11, 15));
     await f.owner.ownerReading(rid, sid, 1000);
     await f.owner.closeRound(rid);
-    await f.owner.linkAccount(sid, 'c');
+    await f.seedLink(sid, 'c');
     expect(
         (await f.db.collection('cycleBills').doc('${rid}_$sid').get())
             .data()!['userId'],
         'c');
-    await expectLater(
-        f.owner.addSubscriber(
-            name: 'مكرر',
-            phone: '',
-            address: '',
-            number: '2',
-            startingMilli: 0,
-            userId: 'c'),
-        throwsStateError);
   });
   test('linking manual subscriber preserves recorded payment history',
       () async {
@@ -114,7 +105,7 @@ void main() {
     final pid = (await f.db.collection('cycleBills').doc(id).get())
         .data()!['pendingPaymentId'];
     await f.owner.reviewPayment(pid, true);
-    await f.owner.linkAccount(sid, 'c');
+    await f.seedLink(sid, 'c');
     expect(
         (await f.db.collection('cyclePayments').doc(pid).get())
             .data()!['userId'],

@@ -1,3 +1,4 @@
+import '../../../features/subscriptions/screen.dart';
 import '../../widgets/profile_edit_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,6 +21,8 @@ class ProfileTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final profile = ref.watch(authProvider).profile;
+    final subscription =
+        profile == null ? null : ref.watch(subscriptionLinkProvider(profile.uid));
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
@@ -34,6 +37,12 @@ class ProfileTab extends ConsumerWidget {
           NotificationBell()
         ],
         children: [
+          if (subscription is AsyncData<String?> && subscription.value == null)
+            TextButton.icon(
+              onPressed: () => context.push('/link-subscription'),
+              icon: const Icon(Icons.qr_code_scanner),
+              label: const Text('ربط اشتراكي'),
+            ),
           PortalPanel(
               child: Row(children: [
             CircleAvatar(

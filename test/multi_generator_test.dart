@@ -32,8 +32,10 @@ void main() {
   Future<void> approve(String gid) => TenantStore(db, () => 'sa')
       .reviewGenerator(gid, GeneratorApproval.approved);
   Future<void> consumer(String uid, String gid) =>
-      TenantStore(db, () => uid).enrollConsumer(
-          uid: uid, phone: '+970591234568', name: uid, generatorId: gid);
+      db.collection('users').doc(uid).set({
+        'role': 'user', 'status': 'approved', 'subscriptionStatus': 'active',
+        'generatorId': gid, 'name': uid, 'phone': '0591234568',
+      });
 
   test('public generator IDs do not reveal the owner Auth UID', () async {
     await TenantStore(db, () => 'private-owner').enrollOwner(
@@ -93,12 +95,12 @@ void main() {
     expect(GeneratorAccount.fromMap('a', data).available, isFalse);
     await admin.reviewGenerator('a', GeneratorApproval.approved,
         subscriptionStatus: 'inactive');
-    await expectLater(consumer('c', 'a'), throwsStateError);
+    data = (await db.collection('generatorDirectory').doc('a').get()).data()!;
+    expect(GeneratorAccount.fromMap('a', data).available, isFalse);
     await admin.reviewGenerator('a', GeneratorApproval.approved,
         subscriptionStatus: 'active');
-    await consumer('c', 'a');
-    expect((await db.collection('users').doc('c').get()).data()!['status'],
-        'pending');
+    data = (await db.collection('generatorDirectory').doc('a').get()).data()!;
+    expect(GeneratorAccount.fromMap('a', data).available, isTrue);
   });
 
   test('reject requires reason and publishes no owner personal data', () async {
@@ -118,32 +120,6 @@ void main() {
     expect(data.containsKey('ownerUid'), isFalse);
   });
 
-  test(
-      'only the owning generator reviews consumers; caller cannot choose someone else uid',
-      () async {
-    await owner('a');
-    await owner('b');
-    await approve('a');
-    await approve('b');
-    await consumer('ca', 'a');
-    await expectLater(TenantStore(db, () => 'b').reviewConsumer('ca', true),
-        throwsStateError);
-    await TenantStore(db, () => 'a').reviewConsumer('ca', true);
-    expect(
-        (await db.collection('users').doc('ca').get())
-            .data()!['subscriptionStatus'],
-        'active');
-    await expectLater(TenantStore(db, () => 'ca').reviewConsumer('a', true),
-        throwsStateError);
-    await expectLater(
-        TenantStore(db, () => 'a').enrollConsumer(
-            uid: 'someone',
-            phone: '+970591234568',
-            name: 'x',
-            generatorId: 'a'),
-        throwsStateError);
-  });
-
   test('bill+usage+alert and generator changes cannot escape actor tenant',
       () async {
     await owner('a');
@@ -152,8 +128,6 @@ void main() {
     await approve('b');
     await consumer('ca', 'a');
     await consumer('cb', 'b');
-    await TenantStore(db, () => 'a').reviewConsumer('ca', true);
-    await TenantStore(db, () => 'b').reviewConsumer('cb', true);
     final service = FirebaseService.forTesting(db, () => 'a');
     await service.createBillWithConsumption(
         userId: 'ca', amount: 200, kwh: 100, month: 'نوفمبر', year: 2026);
@@ -217,8 +191,6 @@ void main() {
     await approve('b');
     await consumer('ca', 'a');
     await consumer('cb', 'b');
-    await TenantStore(db, () => 'a').reviewConsumer('ca', true);
-    await TenantStore(db, () => 'b').reviewConsumer('cb', true);
     await NotificationService.forTesting(db, () => 'a')
         .notifyAllUsersGeneratorState(true);
     final alerts = (await db.collection('alerts').get()).docs;

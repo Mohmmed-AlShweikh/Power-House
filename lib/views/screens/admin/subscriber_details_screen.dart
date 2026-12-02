@@ -1,3 +1,4 @@
+import '../../../features/subscriptions/screen.dart';
 import '../../widgets/portal_keyboard.dart';
 import '../../widgets/payment_details.dart';
 import '../../widgets/portal_reason_dialog.dart';
@@ -23,6 +24,7 @@ class SubscriberDetailsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final subscription = ref.watch(subscriptionLinkProvider(sub.uid)).valueOrNull;
     final billsAsync = ref.watch(billsProvider(sub.uid));
 
     return Directionality(
@@ -39,6 +41,14 @@ class SubscriberDetailsScreen extends ConsumerWidget {
                 ?.copyWith(fontWeight: FontWeight.w700),
           ),
           leading: const BackButton(),
+          actions: [
+            if (subscription != null)
+              IconButton(
+                tooltip: 'فك ربط الاشتراك',
+                onPressed: () => confirmSubscriptionUnlink(context, ref, subscription),
+                icon: const Icon(Icons.link_off),
+              ),
+          ],
         ),
         body: billsAsync.when(
           data: (bills) => _buildBody(context, bills),

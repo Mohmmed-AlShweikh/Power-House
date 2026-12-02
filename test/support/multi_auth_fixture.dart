@@ -26,11 +26,7 @@ class MultiAuthFixture extends StateNotifier<AuthState>
     submittedSector = sector;
   }
 
-  @override
-  Future<void> enrollConsumer(String name, String gid, {String phone='',String idNumber=''}) async {
-    submittedName = name;
-    submittedGenerator = gid;
-  }
+
 
   @override
   Future<void> reloadProfile() async {}

@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../models/user_model.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/enrollment_provider.dart';
-import '../../providers/tenant_provider.dart';
+import '../../features/subscriptions/screen.dart';
 import '../../theme/portal_tokens.dart';
 import '../widgets/portal_components.dart';
 
@@ -20,10 +20,7 @@ class EnrollmentFormScreen extends ConsumerStatefulWidget {
 class _EnrollmentFormScreenState extends ConsumerState<EnrollmentFormScreen> {
   final name = TextEditingController(), sector = TextEditingController();
   final contactPhone = TextEditingController();
-  final nationalId = TextEditingController(),
-      password = TextEditingController(),
-      confirm = TextEditingController();
-  String search = '', selectedSector = '', selectedId = '';
+  final nationalId = TextEditingController();
   String? error;
   bool busy = false;
   @override
@@ -32,31 +29,20 @@ class _EnrollmentFormScreenState extends ConsumerState<EnrollmentFormScreen> {
     sector.dispose();
     contactPhone.dispose();
     nationalId.dispose();
-    password.dispose();
-    confirm.dispose();
     super.dispose();
   }
 
-  Future<void> submit(bool owner) async {
-    final issue=contactError(contactPhone.text,nationalId.text,requiredPhone:true);
-    if(issue!=null){setState(()=>error=issue);return;}
-
-    if (name.text.trim().isEmpty ||
-        (owner && sector.text.trim().isEmpty) ||
-        (!owner && selectedId.isEmpty)) {
-      setState(() => error = 'أكمل البيانات واختر المولد');
+  Future<void> submit() async {
+    final issue =
+        contactError(contactPhone.text, nationalId.text, requiredPhone: true);
+    if (issue != null) {
+      setState(() => error = issue);
       return;
     }
-    if (!owner) {
-      final directory = ref.read(generatorDirectoryProvider);
-      if (directory.isLoading ||
-          directory.hasError ||
-          !(directory.valueOrNull
-                  ?.any((g) => g.id == selectedId && g.available) ??
-              false)) {
-        setState(() => error = 'المولد المختار غير متاح. اختر مولداً آخر.');
-        return;
-      }
+
+    if (name.text.trim().isEmpty || sector.text.trim().isEmpty) {
+      setState(() => error = 'أكمل اسم المولد والقطاع');
+      return;
     }
     setState(() {
       busy = true;
@@ -66,13 +52,9 @@ class _EnrollmentFormScreenState extends ConsumerState<EnrollmentFormScreen> {
     flow.state = true;
     try {
       final auth = ref.read(authProvider.notifier);
-      if (owner) {
-        await auth.enrollOwner(name.text.trim(), sector.text.trim(),
-            phone: normalizeMobile(contactPhone.text), idNumber: normalizeDigits(nationalId.text).trim());
-      } else {
-        await auth.enrollConsumer(name.text.trim(), selectedId,
-            phone: normalizeMobile(contactPhone.text), idNumber: normalizeDigits(nationalId.text).trim());
-      }
+      await auth.enrollOwner(name.text.trim(), sector.text.trim(),
+          phone: normalizeMobile(contactPhone.text),
+          idNumber: normalizeDigits(nationalId.text).trim());
     } catch (e) {
       if (mounted) {
         setState(() => error = credentialError(e));
@@ -86,8 +68,11 @@ class _EnrollmentFormScreenState extends ConsumerState<EnrollmentFormScreen> {
   @override
   Widget build(BuildContext context) {
     final owner = ref.watch(enrollmentRoleProvider) == UserRole.admin;
+    if (!owner) {
+      return const LinkSubscriptionScreen(showEnrollmentOptions: true);
+    }
     return PortalPage(
-        title: owner ? 'تسجيل المولد' : 'اختيار المولد',
+        title: 'تسجيل المولد',
         subtitle: 'إكمال طلب التسجيل',
         reserveNavigation: false,
         children: [
@@ -95,8 +80,7 @@ class _EnrollmentFormScreenState extends ConsumerState<EnrollmentFormScreen> {
               label: 'البريد الإلكتروني',
               value: ref.watch(authProvider).user?.email ?? '—'),
           const SizedBox(height: PortalTokens.lg),
-          PortalInput(
-              label: owner ? 'اسم المولد' : 'الاسم الكامل', controller: name),
+          PortalInput(label: 'اسم المولد', controller: name),
           const SizedBox(height: PortalTokens.lg),
           PortalInput(
               label: 'هاتف التواصل (مطلوب)',
@@ -108,86 +92,20 @@ class _EnrollmentFormScreenState extends ConsumerState<EnrollmentFormScreen> {
               controller: nationalId,
               keyboardType: TextInputType.number),
           const SizedBox(height: PortalTokens.lg),
-          if (owner)
-            PortalInput(label: 'القطاع / الحي', controller: sector)
-          else ...[
-            const PortalSection('المولدات المتاحة'),
-            ...ref.watch(generatorDirectoryProvider).when(
-                loading: () => [const PortalLoadingState()],
-                error: (_, __) => [
-                      const PortalErrorState('تعذّر تحميل المولدات'),
-                      TextButton(
-                          onPressed: () =>
-                              ref.invalidate(generatorDirectoryProvider),
-                          child: const Text('إعادة المحاولة'))
-                    ],
-                data: (items) {
-                  final sectors = items.map((g) => g.sector).toSet().toList()
-                    ..sort();
-                  final effectiveSector =
-                      sectors.contains(selectedSector) ? selectedSector : '';
-                  final matches = items
-                      .where((g) =>
-                          g.available &&
-                          (effectiveSector.isEmpty ||
-                              g.sector == effectiveSector) &&
-                          g.name.toLowerCase().contains(search.toLowerCase()))
-                      .toList();
-                  return <Widget>[
-                    DropdownButtonFormField<String>(
-                        key: ValueKey('$effectiveSector:${sectors.join('|')}'),
-                        initialValue: effectiveSector,
-                        decoration:
-                            const InputDecoration(labelText: 'القطاع / الحي'),
-                        items: [
-                          const DropdownMenuItem(
-                              value: '', child: Text('جميع القطاعات')),
-                          for (final s in sectors)
-                            DropdownMenuItem(value: s, child: Text(s))
-                        ],
-                        onChanged: busy
-                            ? null
-                            : (s) => setState(() {
-                                  selectedSector = s ?? '';
-                                  selectedId = '';
-                                })),
-                    const SizedBox(height: PortalTokens.lg),
-                    PortalInput(
-                        label: 'البحث باسم المولد',
-                        onChanged: (s) => setState(() {
-                              search = s;
-                              selectedId = '';
-                            })),
-                    const SizedBox(height: PortalTokens.lg),
-                    if (matches.isEmpty)
-                      const PortalEmptyState(
-                          'لا توجد مولدات متاحة تطابق البحث'),
-                    for (final g in matches)
-                      PortalPanel(
-                          child: ListTile(
-                              leading: Icon(selectedId == g.id
-                                  ? Icons.radio_button_checked
-                                  : Icons.radio_button_off),
-                              title: Text(g.name),
-                              subtitle: Text(g.sector),
-                              selected: selectedId == g.id,
-                              onTap: busy
-                                  ? null
-                                  : () => setState(() => selectedId = g.id))),
-                  ];
-                }),
-          ],
-          TextButton(onPressed:()=>context.push('/reader-join'),child:const Text('لدي رمز دعوة عامل عدادات')),
+          PortalInput(label: 'القطاع / الحي', controller: sector),
+          TextButton(
+              onPressed: () => context.push('/reader-join'),
+              child: const Text('لدي رمز دعوة عامل عدادات')),
           const SizedBox(height: PortalTokens.xl),
           if (error != null) PortalErrorState(error!),
           PortalActionButton(
-              label: 'تقديم الطلب', busy: busy, onPressed: () => submit(owner)),
+              label: 'تقديم الطلب', busy: busy, onPressed: submit),
           TextButton(
               onPressed: busy
                   ? null
                   : () => ref.read(enrollmentRoleProvider.notifier).state =
-                      owner ? UserRole.consumer : UserRole.admin,
-              child: Text(owner ? 'التسجيل كمشترك' : 'التسجيل كصاحب مولد')),
+                      UserRole.consumer,
+              child: const Text('ربط اشتراك')),
           TextButton(
               onPressed:
                   busy ? null : () => ref.read(authProvider.notifier).signOut(),

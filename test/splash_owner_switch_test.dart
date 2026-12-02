@@ -255,61 +255,7 @@ void main() {
     expect(await readCachedProfile(db, ''), isNull);
   });
 
-  test(
-      'subscription transaction updates live picker, preserves review status and private fields',
-      () async {
-    final db = FakeFirebaseFirestore();
-    await db.collection('users').doc('sa').set({'role': 'super_admin'});
-    await db.collection('users').doc('owner').set({
-      'role': 'generator_owner',
-      'generatorId': 'g',
-      'status': 'approved',
-      'name': 'خاص'
-    });
-    await db.collection('generators').doc('g').set({
-      'name': 'مولد النور',
-      'sector': 'الرمال',
-      'ownerUid': 'owner',
-      'status': 'approved',
-      'subscriptionStatus': 'active'
-    });
-    final store = TenantStore(db, () => 'sa');
-    final container = ProviderContainer(overrides: [
-      firestoreProvider.overrideWithValue(db),
-      authProvider.overrideWith((ref) => MultiAuthFixture(AuthState(
-          user: PhoneUser('sa'), startupResolved: true, loading: false)))
-    ]);
-    addTearDown(container.dispose);
-    final events = <List<GeneratorAccount>>[];
-    final sub = container.listen(generatorDirectoryProvider, (_, value) {
-      if (value.hasValue) events.add(value.requireValue);
-    }, fireImmediately: true);
-    addTearDown(sub.close);
-    await store.setGeneratorSubscription('g', true);
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    expect(events.last.single.id, 'g');
-    await store.setGeneratorSubscription('g', false);
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    expect(events.last, isEmpty);
-    expect((await db.collection('generators').doc('g').get()).data()?['status'],
-        'approved');
-    expect((await db.collection('users').doc('owner').get()).data()?['status'],
-        'approved');
-    expect(
-        (await db.collection('generatorDirectory').doc('g').get())
-            .data()!
-            .keys
-            .toSet(),
-        {'name', 'sector', 'status', 'subscriptionStatus'});
-    await db.collection('generators').doc('g').update({'status': 'suspended'});
-    await store.setGeneratorSubscription('g', true);
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    expect(
-        events.last, isEmpty); // Active does not approve a suspended request.
-    await store.reviewGenerator('g', GeneratorApproval.approved);
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    expect(events.last.single.id, 'g');
-  });
+
 
   test('owner cannot change subscription', () async {
     final db = FakeFirebaseFirestore();

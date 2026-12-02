@@ -95,7 +95,7 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
 
   void _jumpToBillsTab(String billId) {
     ref.read(highlightedBillProvider.notifier).state = billId;
-    _selectTab(3);
+    _selectTab(2);
   }
 
   Future<void> _showMore(BuildContext context) async {
@@ -125,19 +125,11 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
                                 icon: const Icon(Icons.close))
                           ]),
                           ListTile(
-                              leading:
-                                  const Icon(Icons.pending_actions_outlined),
-                              title: const Text('الطلبات'),
-                              onTap: () {
-                                Navigator.pop(sheetContext);
-                                _selectTab(1);
-                              }),
-                          ListTile(
                               leading: const Icon(Icons.person_outline),
                               title: const Text('ملفي'),
                               onTap: () {
                                 Navigator.pop(sheetContext);
-                                _selectTab(5);
+                                _selectTab(4);
                               }),
                           ListTile(
                               leading: const Icon(Icons.tune_outlined),
@@ -198,7 +190,6 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
               PortalIdentityBar(
                   title: [
                     'نظرة عامة',
-                    'الطلبات',
                     'المشتركون',
                     'الفواتير',
                     'الشكاوى',
@@ -218,18 +209,15 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
                               .notifyAllUsersGeneratorState(v);
                         }),
                         _visited.contains(1)
-                            ? const _PendingUsersTab()
-                            : const SizedBox.shrink(),
-                        _visited.contains(2)
                             ? _SubscribersTab(onJumpToBill: _jumpToBillsTab)
                             : const SizedBox.shrink(),
-                        _visited.contains(3)
+                        _visited.contains(2)
                             ? const _BillsTab()
                             : const SizedBox.shrink(),
-                        _visited.contains(4)
+                        _visited.contains(3)
                             ? const _ComplaintsTab()
                             : const SizedBox.shrink(),
-                        _visited.contains(5)
+                        _visited.contains(4)
                             ? const _AdminProfileTab()
                             : const SizedBox.shrink(),
                       ]
@@ -251,16 +239,16 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
                         ? 4
                         : switch (_index) {
                             0 => 0,
-                            2 => 1,
-                            3 => 2,
-                            4 => 3,
+                            1 => 1,
+                            2 => 2,
+                            3 => 3,
                             _ => 4,
                           },
                     onSelected: (i) {
                       if (i == 4) {
                         _showMore(context);
                       } else {
-                        _selectTab([0, 2, 3, 4][i]);
+                        _selectTab(i);
                       }
                     })),
           ]));
@@ -2119,203 +2107,3 @@ class _AdminProfileTab extends ConsumerWidget {
   }
 
 }
-
-// ── Pending Users Tab ────────────────────────────────────────────────────────
-
-class _PendingUsersTab extends ConsumerWidget {
-  const _PendingUsersTab();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final pendingAsync = ref.watch(consumerRequestsProvider);
-
-    return pendingAsync.when(
-      data: (users) => users.isEmpty
-          ? Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                        color: PortalTone.success.colors(context).$2,
-                        shape: BoxShape.circle),
-                    child: Icon(Icons.check_circle,
-                        size: 48, color: PortalTone.success.colors(context).$1),
-                  ),
-                  const SizedBox(height: 16),
-                  Text('لا توجد طلبات للمراجعة',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 8),
-                  Text('جميع الطلبات تمت معالجتها',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color:
-                              Theme.of(context).colorScheme.onSurfaceVariant)),
-                ],
-              ),
-            )
-          : ListView.builder(
-              padding: EdgeInsetsDirectional.fromSTEB(
-                  PortalTokens.gutter,
-                  PortalTokens.lg,
-                  PortalTokens.gutter,
-                  PortalTokens.navClearance +
-                      MediaQuery.paddingOf(context).bottom),
-              itemCount: users.length,
-              itemBuilder: (context, i) => Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: _PendingUserCard(user: users[i]),
-              ),
-            ),
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (err, _) => Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.error_outline,
-                  size: 48, color: PortalTone.warning.colors(context).$1),
-              const SizedBox(height: 16),
-              Text('تعذّر تحميل الطلبات المعلقة',
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodyMedium
-                      ?.copyWith(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 8),
-              Text(err.toString(),
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PendingUserCard extends ConsumerStatefulWidget {
-  final UserProfile user;
-  const _PendingUserCard({required this.user});
-
-  @override
-  ConsumerState<_PendingUserCard> createState() => _PendingUserCardState();
-}
-
-class _PendingUserCardState extends ConsumerState<_PendingUserCard> {
-  bool _loading = false;
-
-  Future<void> _act(bool approve) async {
-    final reason = approve
-        ? ''
-        : await requestRejectionReason(context, title: 'سبب رفض طلب الاشتراك');
-    if (reason == null || !mounted) return;
-    setState(() => _loading = true);
-    try {
-      if (approve) {
-        await FirebaseService().approveUser(widget.user.uid);
-        NotificationService().notifyUserApproved(widget.user.uid);
-      } else {
-        await FirebaseService().rejectUser(widget.user.uid, reason: reason);
-        NotificationService().notifyUserRejected(widget.user.uid);
-      }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(approve ? 'تمت الموافقة ✓' : 'تم رفض الطلب',
-                textAlign: TextAlign.right),
-            backgroundColor: approve
-                ? PortalTone.success.colors(context).$1
-                : PortalTone.danger.colors(context).$1));
-      }
-    } catch (e) {
-      if (mounted) {
-        final msg = e.toString().contains('permission')
-            ? 'لا تملك صلاحية تنفيذ هذا الإجراء.'
-            : 'حدث خطأ: ${e.toString()}';
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(msg, textAlign: TextAlign.right),
-            backgroundColor: PortalTone.danger.colors(context).$1));
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final u = widget.user;
-    return PortalPanel(
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      PortalRecordRow(
-          title: u.name.isNotEmpty ? u.name : 'بدون اسم',
-          subtitle: 'بانتظار',
-          icon: Icons.person_outline,
-          statusLabel:
-              u.approvalStatus == ApprovalStatus.rejected ? 'مرفوض' : 'بانتظار',
-          statusTone: u.approvalStatus == ApprovalStatus.rejected
-              ? PortalTone.danger
-              : PortalTone.warning),
-      if (u.rejectionReason.isNotEmpty) Text(u.rejectionReason),
-      PortalLabelValue(
-          label: 'رقم الهوية', value: u.idNumber.isNotEmpty ? u.idNumber : '—'),
-      if (u.address.isNotEmpty)
-        PortalDataRow(
-            label: 'العنوان',
-            value: u.address,
-            icon: Icons.location_on_outlined),
-      const SizedBox(height: PortalTokens.lg),
-      _loading
-          ? const Center(
-              child: SizedBox(
-                  height: 24,
-                  width: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2.5)))
-          : Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _act(false),
-                    icon: const Icon(Icons.close, size: 16),
-                    label: Text('رفض',
-                        style: Theme.of(context).textTheme.bodySmall),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: PortalTone.danger.colors(context).$1,
-                      side: BorderSide(
-                          color: PortalTone.danger.colors(context).$1),
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      shape: RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.circular(PortalTokens.radius)),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: () => _act(true),
-                    icon: const Icon(Icons.check, size: 16),
-                    label: const Text('موافقة'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Theme.of(context).colorScheme.primary,
-                      foregroundColor: Theme.of(context).colorScheme.onPrimary,
-                      minimumSize:
-                          const Size(PortalTokens.target, PortalTokens.target),
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      shape: RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.circular(PortalTokens.radius)),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-    ]));
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────

@@ -64,9 +64,10 @@ void main() {
         'active': true,
         'inviteCode': 'code'
       });
-      await f.owner.assignReader('c', 'r');
-      final open = await f.owner.openRound(DateTime.utc(2026, 11, 15));
-      await f.owner.ownerReading(open, 'c', 40000);
+      final subscriber = (await f.db.collection('billingLinks').doc('c').get()).data()!['subscriberId'] as String;
+      await f.owner.assignReader(subscriber, 'r');
+      final open = await f.owner.openRound(DateTime.utc(2026, 11, 16));
+      await f.owner.ownerReading(open, subscriber, 40000);
       t.view.physicalSize = const Size(430, 1100);
       t.view.devicePixelRatio = 1;
       addTearDown(t.view.resetPhysicalSize);

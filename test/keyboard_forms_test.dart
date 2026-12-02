@@ -45,10 +45,7 @@ void main() {
               .overrideWith((ref) => Stream.value({'fixture': 'مشترك'})),
           billsProvider('').overrideWith((ref) => Stream.value(<Bill>[])),
           allBillsProvider.overrideWith((ref) => Stream.value(<Bill>[])),
-          consumerRequestsProvider.overrideWith(
-              (ref) => ref.watch(pendingUsersProvider.future).asStream()),
-          pendingUsersProvider
-              .overrideWith((ref) => Stream.value(<UserProfile>[])),
+
           complaintsProvider.overrideWith((ref) => Stream.value(<Complaint>[
                 Complaint(
                     id: 'fixture',

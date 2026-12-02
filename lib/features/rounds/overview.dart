@@ -1,10 +1,10 @@
+import '../subscriptions/screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../providers/auth_provider.dart';
 import '../../theme/portal_tokens.dart';
 import '../../views/widgets/portal_components.dart';
-import '../../views/widgets/portal_keyboard.dart';
 import '../../views/widgets/portal_number.dart';
 import '../billing_settings/models.dart';
 import '../billing_shared/widgets.dart';
@@ -12,71 +12,30 @@ import '../metering/providers.dart';
 import 'providers.dart';
 import 'selectors.dart';
 
-
 class RoundsOverview extends ConsumerWidget {
   const RoundsOverview({super.key});
   Future<void> add(BuildContext context, WidgetRef ref) async {
-    final choice = await showPortalFormSheet<String>(
-        context: context,
-        builder: (c) => Padding(
-            padding: PortalTokens.pagePadding,
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text('إضافة مشترك للفوترة',
-                  style: Theme.of(c).textTheme.titleLarge),
-              ListTile(
-                  leading: const Icon(Icons.person_add_outlined),
-                  title: const Text('إضافة مشترك يدوي'),
-                  subtitle: const Text(
-                      'سجّل اسمه وعدادَه لمن لا يملك حساباً في التطبيق.'),
-                  onTap: () => Navigator.pop(c, 'manual')),
-              ListTile(
-                  leading: const Icon(Icons.verified_user_outlined),
-                  title: const Text('إضافة حساب معتمد'),
-                  subtitle:
-                      const Text('اختر مشتركاً وافقت عليه ليظهر له كشف حسابه.'),
-                  onTap: () => Navigator.pop(c, 'account'))
-            ])));
-    if (choice == null || !context.mounted) return;
-    if (choice == 'account') {
-      final user = await chooseConsumer(context);
-      if (user == null || !context.mounted) return;
-      final v = await featureForm(context, 'إضافة الحساب للفوترة',
-          {'رقم الاشتراك': '', 'قراءة البداية': '0'},
-          numeric: {'قراءة البداية'});
-      if (v != null && context.mounted) {
-        await featureAction(context, () async {
-          await ref.read(roundsRepositoryProvider).addSubscriber(
-              name: user.name,
-              phone: user.phone,
-              address: user.address,
-              number: v['رقم الاشتراك']!,
-              startingMilli: parseFixed(v['قراءة البداية']!, 3),
-              userId: user.uid);
-        });
-      }
-    } else {
-      final v = await featureForm(context, 'إضافة مشترك يدوي', {
-        'الاسم': '',
-        'هاتف التواصل': '',
-        'الحي / العنوان': '',
-        'رقم الاشتراك': '',
-        'قراءة البداية': '0'
-      }, numeric: {
-        'قراءة البداية'
-      }, optional: {
-        'هاتف التواصل',
-        'الحي / العنوان'
+    final v = await featureForm(context, 'إضافة مشترك يدوي', {
+      'الاسم': '',
+      'هاتف التواصل': '',
+      'الحي / العنوان': '',
+      'رقم الاشتراك': '',
+      'قراءة البداية': '0'
+    }, numeric: {
+      'قراءة البداية'
+    }, optional: {
+      'هاتف التواصل',
+      'الحي / العنوان'
+    });
+    if (v != null && context.mounted) {
+      await featureAction(context, () async {
+        await ref.read(roundsRepositoryProvider).addSubscriber(
+            name: v['الاسم']!,
+            phone: v['هاتف التواصل']!,
+            address: v['الحي / العنوان']!,
+            number: v['رقم الاشتراك']!,
+            startingMilli: parseFixed(v['قراءة البداية']!, 3));
       });
-      if (v != null && context.mounted) {
-        await featureAction(context, () async {
-          await ref.read(roundsRepositoryProvider).addSubscriber(
-              name: v['الاسم']!,
-              phone: v['هاتف التواصل']!,
-              address: v['الحي / العنوان']!,
-              number: v['رقم الاشتراك']!,
-              startingMilli: parseFixed(v['قراءة البداية']!, 3));
-        });
-      }
     }
   }
 
@@ -105,7 +64,9 @@ class RoundsOverview extends ConsumerWidget {
                         DateTime.utc(date.year, date.month, date.day));
                   }
                 })),
-        TextButton(onPressed:()=>context.push('/billing-settings'),child:const Text('إعدادات الفوترة — احفظها قبل فتح جولة')),
+        TextButton(
+            onPressed: () => context.push('/billing-settings'),
+            child: const Text('إعدادات الفوترة — احفظها قبل فتح جولة')),
         const SizedBox(height: PortalTokens.sm),
         OutlinedButton.icon(
             onPressed: () => add(context, ref),
@@ -164,7 +125,8 @@ class RoundOverviewCard extends ConsumerWidget {
               'preparing': 'قيد التحضير',
               'open': 'مفتوحة',
               'closing': 'قيد إصدار الفواتير',
-              'closed': 'مغلقة', 'cancelled':'ملغاة'
+              'closed': 'مغلقة',
+              'cancelled': 'ملغاة'
             }[state] ??
             'قيد التحضير';
     final action = published
@@ -231,17 +193,8 @@ class SubscriberOverviewCard extends ConsumerWidget {
   const SubscriberOverviewCard(
       {super.key, required this.id, required this.data});
   Future<void> act(BuildContext context, WidgetRef ref, String action) async {
-    if (action == 'link') {
-      final u = await chooseConsumer(context);
-      if (u != null && context.mounted) {
-        await featureAction(context,
-            () => ref.read(roundsRepositoryProvider).linkAccount(id, u.uid));
-      }
-      return;
-    }
-    if (action == 'repair') {
-      await featureAction(
-          context, () => ref.read(roundsRepositoryProvider).repairLinks(id));
+    if (action == 'unlink') {
+      await confirmSubscriptionUnlink(context, ref, id);
       return;
     }
     if (action == 'reader') {
@@ -249,6 +202,20 @@ class SubscriberOverviewCard extends ConsumerWidget {
       if (uid != null && context.mounted) {
         await featureAction(context,
             () => ref.read(roundsRepositoryProvider).assignReader(id, uid));
+      }
+      return;
+    }
+    if (action == 'baseline') {
+      const label = 'قراءة البداية';
+      final values = await featureForm(context, 'ضبط قراءة البداية',
+          {label: formatFixed(data['previousMilli'] as int, 3)},
+          numeric: {label});
+      if (values != null && context.mounted) {
+        await featureAction(
+            context,
+            () => ref
+                .read(roundsRepositoryProvider)
+                .setStartingReading(id, parseFixed(values[label]!, 3)));
       }
       return;
     }
@@ -277,7 +244,6 @@ class SubscriberOverviewCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final linked = (data['userId'] as String).isNotEmpty;
-    final pending = linked && data['linkPending'] == true;
     final own = ref.watch(authProvider).user?.uid == data['readerUid'];
     final staff = ref
         .watch(meterStaffProvider)
@@ -301,24 +267,15 @@ class SubscriberOverviewCard extends ConsumerWidget {
             tooltip: 'إجراءات المشترك',
             onSelected: (v) => act(context, ref, v),
             itemBuilder: (_) => [
-                  if (!linked)
+                  if (linked)
                     const PopupMenuItem(
-                        value: 'link',
-                        child: ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: Icon(Icons.link),
-                            title: Text('ربط بحساب'),
-                            subtitle: Text(
-                                'اربطه بمشترك مسجل ليرى فواتيره في التطبيق.'))),
-                  if (pending)
-                    const PopupMenuItem(
-                        value: 'repair',
-                        child: ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: Icon(Icons.sync),
-                            title: Text('إكمال الربط'),
-                            subtitle: Text(
-                                'أكمل نقل الفواتير والدفعات بعد انقطاع سابق.'))),
+                      value: 'unlink',
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.link_off),
+                        title: Text('فك ربط الاشتراك'),
+                      ),
+                    ),
                   const PopupMenuItem(
                       value: 'reader',
                       child: ListTile(
@@ -326,6 +283,9 @@ class SubscriberOverviewCard extends ConsumerWidget {
                           leading: Icon(Icons.badge_outlined),
                           title: Text('إسناد قارئ'),
                           subtitle: Text('اختر من يسجل قراءة هذا العداد.'))),
+                  if (data['lastRoundId'] == '')
+                    const PopupMenuItem(
+                        value: 'baseline', child: Text('ضبط قراءة البداية')),
                   const PopupMenuItem(
                       value: 'edit',
                       child: ListTile(
@@ -349,28 +309,10 @@ class SubscriberOverviewCard extends ConsumerWidget {
             tone: PortalTone.stopped,
             icon: Icons.badge_outlined),
         PortalStatusChip(
-            label: pending
-                ? 'الربط غير مكتمل'
-                : linked
-                    ? 'حساب مرتبط'
-                    : 'مشترك يدوي',
-            tone: pending
-                ? PortalTone.warning
-                : linked
-                    ? PortalTone.success
-                    : PortalTone.stopped,
-            icon: pending
-                ? Icons.sync_problem
-                : linked
-                    ? Icons.link
-                    : Icons.person_outline)
+            label: linked ? 'حساب مرتبط' : 'مشترك يدوي',
+            tone: linked ? PortalTone.success : PortalTone.stopped,
+            icon: linked ? Icons.link : Icons.person_outline)
       ]),
-      if (pending)
-        Padding(
-            padding: const EdgeInsets.only(top: PortalTokens.sm),
-            child: Text(
-                'حُفظ الحساب ولم يكتمل ربط فواتيره؛ اختر إكمال الربط من القائمة.',
-                style: Theme.of(context).textTheme.bodySmall))
     ]));
   }
 }

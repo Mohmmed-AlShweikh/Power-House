@@ -10,9 +10,7 @@ enum AlertType {
   newSubscriber,
   complaint,
   newOwnerRequest,
-  newConsumerRequest,
-  requestApproved,
-  requestRejected,
+  paymentSubmitted,
   passwordReset
 }
 
@@ -68,12 +66,8 @@ class AppAlert {
         return AlertType.complaint;
       case 'newOwnerRequest':
         return AlertType.newOwnerRequest;
-      case 'newConsumerRequest':
-        return AlertType.newConsumerRequest;
-      case 'requestApproved':
-        return AlertType.requestApproved;
-      case 'requestRejected':
-        return AlertType.requestRejected;
+      case 'paymentSubmitted':
+        return AlertType.paymentSubmitted;
       case 'passwordReset':
         return AlertType.passwordReset;
       default:

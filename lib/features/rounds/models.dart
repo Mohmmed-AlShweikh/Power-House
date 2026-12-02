@@ -5,6 +5,8 @@ class CycleBill {
   final Map<String, dynamic> data;
   CycleBill(this.id, this.data);
   int get amount => data['amountAgorot'] as int;
+  int get previousBalance => data['previousBalanceAgorot'] as int? ?? 0;
+  int get total => amount + previousBalance;
   int get paid => data['paidAgorot'] as int? ?? 0;
   int get outstanding => amount - paid;
   String get status => outstanding == 0

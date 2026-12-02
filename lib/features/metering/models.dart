@@ -32,6 +32,8 @@ class MeterAssignment {
         'previousMilli': previousMilli,
         'averageMilli': averageMilli
       };
+  String get subscriberId => id.substring(roundId.length + 1);
+
   bool abnormal(int current) =>
       averageMilli > 0 && current - previousMilli > averageMilli * 3;
 }

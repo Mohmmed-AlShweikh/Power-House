@@ -26,16 +26,10 @@ void main() {
       sector: 'الرمال',
       status: GeneratorApproval.approved,
       ownerUid: 'PRIVATE_OWNER');
-  const b = GeneratorAccount(
-      id: 'b',
-      name: 'مولد الأمل',
-      sector: 'الشجاعية',
-      status: GeneratorApproval.approved);
   Future<void> boot(WidgetTester tester, Widget child, Brightness brightness,
       {MultiAuthFixture? auth,
       UserRole role = UserRole.consumer,
-      AsyncValue<List<GeneratorAccount>>? directory,
-      AsyncValue<List<GeneratorAccount>>? requests,
+        AsyncValue<List<GeneratorAccount>>? requests,
       AsyncValue<GeneratorAccount>? tenant,
       FakeFirebaseFirestore? db}) async {
     tester.view.physicalSize = const Size(430, 1000);
@@ -52,11 +46,6 @@ void main() {
                   loading: false))),
           credentialServiceProvider.overrideWithValue(FakeCredentials()),
           enrollmentRoleProvider.overrideWith((ref) => role),
-          if (directory != null)
-            generatorDirectoryProvider.overrideWith((ref) => directory.when(
-                data: (d) => Stream.value(d),
-                error: (e, s) => Stream.error(e, s),
-                loading: () => const Stream.empty())),
           if (requests != null)
             generatorRequestsProvider.overrideWith((ref) => requests.when(
                 data: (d) => Stream.value(d),
@@ -111,34 +100,6 @@ void main() {
       expect(auth.submittedName, 'مولد الحي');
       expect(auth.submittedSector, 'الرمال');
     });
-    testWidgets(
-        'picker shows no owner data and searches/filters/selects ${brightness.name}',
-        (tester) async {
-      final auth = MultiAuthFixture(AuthState(
-          user: PhoneUser('new'),
-          needsRegistration: true,
-          startupResolved: true,
-          loading: false));
-      await boot(tester, const EnrollmentFormScreen(), brightness,
-          auth: auth, directory: const AsyncData([a, b]));
-      await tester.enterText(find.byType(TextField).first, 'أحمد');
-      await tester.enterText(find.widgetWithText(TextField,'هاتف التواصل (مطلوب)'), '0591234567');
-      await tester.tap(find.byType(DropdownButtonFormField<String>));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('الرمال').last);
-      await tester.pumpAndSettle();
-      expect(find.text('مولد الأمل'), findsNothing);
-
-      expect(find.text('PRIVATE_OWNER'), findsNothing);
-      await tester.enterText(find.byType(TextField).last, 'النور');
-      await tester.pumpAndSettle();
-      expect(find.text('مولد النور'), findsOneWidget);
-      expect(find.text('مولد الأمل'), findsNothing);
-      await tapText(tester, 'مولد النور');
-      await tapText(tester, 'تقديم الطلب');
-      expect(auth.submittedGenerator, 'a');
-      expect(auth.submittedName, 'أحمد');
-    });
     testWidgets('pending/rejected status includes reason ${brightness.name}',
         (tester) async {
       final profile = UserProfile(
@@ -164,7 +125,7 @@ void main() {
       expect(find.text('القطاع غير متاح'), findsOneWidget);
     });
   }
-  for (final role in [UserRole.admin, UserRole.consumer]) {
+  for (final role in [UserRole.admin]) {
     testWidgets('pending ${role.name} explains the correct reviewer',
         (tester) async {
       final profile = UserProfile(
@@ -182,51 +143,17 @@ void main() {
               startupResolved: true)),
           tenant: const AsyncData(a));
       expect(
-          find.text(role == UserRole.admin
-              ? 'طلب المولد قيد المراجعة من المشرف العام'
-              : 'بانتظار موافقة صاحب المولد'),
+          find.text('طلب المولد قيد المراجعة من المشرف العام'),
           findsOneWidget);
     });
   }
-  testWidgets('picker handles live removal of the selected sector safely',
-      (tester) async {
-    final db = FakeFirebaseFirestore();
-    await db.collection('generatorDirectory').doc('a').set(a.directory());
-    await db.collection('generatorDirectory').doc('b').set(b.directory());
-    await boot(tester, const EnrollmentFormScreen(), Brightness.light, db: db);
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('الرمال').last);
-    await tester.pumpAndSettle();
-    await tapText(tester, 'مولد النور');
-    await db
-        .collection('generatorDirectory')
-        .doc('a')
-        .update({'subscriptionStatus': 'inactive'});
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-    expect(find.text('مولد الأمل'), findsOneWidget);
-    expect(find.text('مولد النور'), findsNothing);
-  });
   for (final state in ['empty', 'loading', 'error']) {
-    testWidgets('picker and generator requests $state states', (tester) async {
+    testWidgets('generator requests $state states', (tester) async {
       final AsyncValue<List<GeneratorAccount>> fixture = state == 'empty'
           ? const AsyncData([])
           : state == 'loading'
               ? const AsyncLoading()
               : AsyncError(StateError('offline'), StackTrace.empty);
-      await boot(tester, const EnrollmentFormScreen(), Brightness.light,
-          directory: fixture);
-      if (state == 'empty') {
-        expect(find.text('لا توجد مولدات متاحة تطابق البحث'), findsOneWidget);
-      }
-      if (state == 'loading') {
-        expect(find.byType(CircularProgressIndicator), findsOneWidget);
-      }
-      if (state == 'error') {
-        expect(find.text('تعذّر تحميل المولدات'), findsOneWidget);
-      }
-      await tester.pumpWidget(const SizedBox.shrink());
       await boot(tester, const GeneratorRequestsScreen(), Brightness.dark,
           requests: fixture);
       if (state == 'empty') {
@@ -298,74 +225,6 @@ void main() {
             .data()!['subscriptionStatus'],
         'inactive');
   });
-  for (final brightness in Brightness.values) {
-    testWidgets(
-        'confirmed subscription toggle updates the mounted consumer picker live ${brightness.name}',
-        (tester) async {
-      final db = FakeFirebaseFirestore();
-      await db.collection('users').doc('sa').set({'role': 'super_admin'});
-      await db.collection('users').doc('owner').set({
-        'role': 'generator_owner',
-        'name': 'أحمد محمد',
-        'generatorId': 'a',
-        'status': 'approved'
-      });
-      await db
-          .collection('generators')
-          .doc('a')
-          .set({...a.directory(), 'ownerUid': 'owner'});
-      await db.collection('generatorDirectory').doc('a').set(a.directory());
-      final auth = MultiAuthFixture(AuthState(
-          user: PhoneUser('sa'),
-          profile: UserProfile(
-              uid: 'sa',
-              name: 'مشرف',
-              role: UserRole.superAdmin,
-              createdAt: DateTime(2026)),
-          loading: false,
-          startupResolved: true));
-      final page = ValueNotifier(1);
-      addTearDown(page.dispose);
-      await boot(
-          tester,
-          ValueListenableBuilder<int>(
-              valueListenable: page,
-              builder: (_, index, __) => IndexedStack(
-                      index: index,
-                      children: const [
-                        GeneratorRequestsScreen(),
-                        EnrollmentFormScreen()
-                      ])),
-          brightness,
-          auth: auth,
-          db: db);
-      await tester.pumpAndSettle();
-      expect(find.text('مولد النور'), findsOneWidget);
-      page.value = 0;
-      await tester.pumpAndSettle();
-      expect(find.text('صاحب المولد: أحمد محمد'), findsOneWidget);
-      await tester.ensureVisible(find.byType(Switch));
-      await tester.tap(find.byType(Switch));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('تأكيد'));
-      await tester.pumpAndSettle();
-      page.value = 1;
-      await tester.pumpAndSettle();
-      expect(find.text('مولد النور'), findsNothing);
-      page.value = 0;
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byType(Switch));
-      await tester.tap(find.byType(Switch));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('تأكيد'));
-      await tester.pumpAndSettle();
-      page.value = 1;
-      await tester.pumpAndSettle();
-      expect(find.text('مولد النور'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-    });
-  }
   testWidgets(
       'all owner review states remain listed and support search and status filter',
       (tester) async {
@@ -396,6 +255,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('لا توجد نتائج مطابقة'), findsOneWidget);
   });
+  testWidgets('verified consumer onboarding presents QR claim instead of requests', (tester) async {
+    final auth = MultiAuthFixture(AuthState(
+      user: PhoneUser('consumer'), needsRegistration: true,
+      startupResolved: true, loading: false,
+    ));
+    await boot(tester, const EnrollmentFormScreen(), Brightness.light, auth: auth);
+    expect(find.text('ربط اشتراكي'), findsOneWidget);
+    expect(find.text('مسح رمز QR'), findsOneWidget);
+    expect(find.text('رقم الاشتراك'), findsOneWidget);
+    expect(find.text('تقديم الطلب'), findsNothing);
+  });
+
   test('enrollment/pending/suspended transitions are gated before role homes',
       () {
     final profile = UserProfile(
@@ -421,7 +292,12 @@ void main() {
     expect(redirect(registration: true), '/onboarding');
     expect(
         redirect(p: profile.copyWith(approvalStatus: ApprovalStatus.pending)),
+        '/link-subscription');
+    expect(redirect(p: profile.copyWith(subscriptionStatus: SubscriptionStatus.inactive)),
         '/account-status');
+    expect(redirect(p: UserProfile.fromMap(profile.uid, {
+      ...profile.toMap(), 'subscriptionStatus': 'inactive', 'subscriptionUnlinked': true,
+    })), '/link-subscription');
     expect(redirect(p: profile, tenantLoading: true), '/splash');
     expect(redirect(p: profile, available: false), '/account-status');
     expect(redirect(p: profile), isNull);

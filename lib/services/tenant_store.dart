@@ -140,45 +140,6 @@ class TenantStore {
     await batch.commit();
   }
 
-  Future<void> enrollConsumer(
-      {required String uid,
-      required String phone,
-      required String name,
-      required String generatorId,
-      String? idNumber,
-      String? email}) async {
-    phone=normalizeMobile(phone);
-    idNumber=idNumber==null?null:normalizeDigits(idNumber).trim();
-    _validateEnrollment(phone, name);
-    if (generatorId.isEmpty || generatorId.contains('/')) {
-      throw ArgumentError('مولد غير صحيح');
-    }
-    if (currentUid() != uid) throw StateError('هوية غير مطابقة');
-    final user = db.collection('users').doc(uid);
-    if ((await user.get()).exists) throw StateError('الحساب مسجل مسبقاً');
-    final directory =
-        await db.collection('generatorDirectory').doc(generatorId).get();
-    if (!directory.exists ||
-        !GeneratorAccount.fromMap(generatorId, directory.data()!).available) {
-      throw StateError('هذا المولد غير متاح للتسجيل');
-    }
-    final batch = db.batch();
-    batch.set(user, {
-      'name': name.trim(),
-      if (idNumber != null) 'idNumber': idNumber,
-      'credentialVersion': 2,
-      if (email != null) 'email': email,
-      'phone': phone,
-      'role': 'user',
-      'generatorId': generatorId,
-      'status': 'pending',
-      'subscriptionStatus': 'inactive',
-      'ampereLimit': 0,
-      'createdAt': DateTime.now().millisecondsSinceEpoch
-    });
-    await batch.commit();
-  }
-
   Future<void> setGeneratorSubscription(String gid, bool active) async {
     final who = await actor();
     if (!who.superAdmin) throw StateError('للمشرف العام فقط');
@@ -234,35 +195,6 @@ class TenantStore {
       }
       transaction.set(
           db.collection('generatorDirectory').doc(gid), generator.directory());
-    });
-  }
-
-  Future<void> reviewConsumer(String uid, bool approve,
-      {String reason = ''}) async {
-    final who = await requireOwner();
-    final doc = await checkedDocument('users', uid);
-    final target = UserProfile.fromMap(uid, doc.data()!);
-    if (!who.superAdmin &&
-        (who.profile.role != UserRole.admin ||
-            target.role != UserRole.consumer)) {
-      throw StateError('لا تملك صلاحية مراجعة الحساب');
-    }
-    if (target.role == UserRole.admin && who.superAdmin) {
-      final gen =
-          await db.collection('generators').doc(target.generatorId).get();
-      if (gen.exists) {
-        await reviewGenerator(gen.id,
-            approve ? GeneratorApproval.approved : GeneratorApproval.rejected,
-            reason: approve
-                ? ''
-                : (reason.isEmpty ? 'لم تتم الموافقة على الطلب' : reason));
-        return;
-      }
-    }
-    await doc.reference.update({
-      'status': approve ? 'approved' : 'rejected',
-      'rejectionReason': reason,
-      'subscriptionStatus': approve ? 'active' : 'inactive'
     });
   }
 }

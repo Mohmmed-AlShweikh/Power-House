@@ -11,7 +11,7 @@ void main() {
       () async {
     final f = BillingFixture();
     await f.seed();
-    final rid = await f.closed(), id = '${rid}_c';
+    final rid = await f.closed(), id = '${rid}_${f.linkedId}';
     final repo = DistributionRepository(TenantStore(f.db, () => 'o'));
     final first = await repo.publish(rid);
     expect(first.sent, 1);
@@ -52,7 +52,7 @@ void main() {
     await f.owner.closeRound(rid);
     final repo = DistributionRepository(TenantStore(f.db, () => 'o'));
     expect((await repo.publish(rid)).notified, 0);
-    await f.owner.linkAccount(sid, 'c');
+    await f.seedLink(sid, 'c');
     expect((await repo.publish(rid)).notified, 1);
     expect((await repo.publish(rid)).notified, 0);
   });

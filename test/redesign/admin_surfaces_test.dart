@@ -108,7 +108,7 @@ void main() {
           idNumber: '123456789',
           ampereLimit: 10,
           createdAt: DateTime(2025, 1, 1));
-      final pending = sub.copyWith(approvalStatus: ApprovalStatus.pending);
+
       final bills = [
         Bill(
             id: 'pending',
@@ -183,9 +183,7 @@ void main() {
         subscribersProvider.overrideWith((ref) => Stream.value([sub])),
         subscribersMapProvider
             .overrideWith((ref) => Stream.value({sub.uid: sub.name})),
-        consumerRequestsProvider.overrideWith(
-            (ref) => ref.watch(pendingUsersProvider.future).asStream()),
-        pendingUsersProvider.overrideWith((ref) => Stream.value([pending])),
+
         complaintsProvider.overrideWith((ref) => Stream.value(complaints)),
         alertsProvider('').overrideWith((ref) => Stream.value(<AppAlert>[])),
         monthlyBillStatsProvider.overrideWith((ref) => const MonthlyBillStats(
@@ -277,9 +275,6 @@ void main() {
       await dismiss();
       await nav('المزيد');
       await capture('more');
-      await tester.tap(find.text('الطلبات'));
-      await tester.pumpAndSettle();
-      await capture('requests');
       await nav('المزيد');
       await tester.tap(find.text('ملفي'));
       await tester.pumpAndSettle();
@@ -511,10 +506,7 @@ void main() {
                 .overrideWith((ref) => fixture(state, <UserProfile>[])),
             subscribersMapProvider
                 .overrideWith((ref) => fixture(state, <String, String>{})),
-            consumerRequestsProvider.overrideWith(
-                (ref) => ref.watch(pendingUsersProvider.future).asStream()),
-            pendingUsersProvider
-                .overrideWith((ref) => fixture(state, <UserProfile>[])),
+
             complaintsProvider
                 .overrideWith((ref) => fixture(state, <Complaint>[])),
             pendingGeneratorOwnersProvider
@@ -538,8 +530,7 @@ void main() {
           final typeName = {
             'subscribers': '_SubscribersTab',
             'bills': '_BillsTab',
-            'complaints': '_ComplaintsTab',
-            'requests': '_PendingUsersTab'
+            'complaints': '_ComplaintsTab'
           }[name];
           if (typeName != null) {
             final page = find.byWidgetPredicate(
@@ -571,13 +562,6 @@ void main() {
           await tester.pump();
           await capture(destination.$2);
         }
-        await tester.tap(find.byKey(const ValueKey('nav-المزيد')));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 600));
-        await tester.tap(find.text('الطلبات'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 600));
-        await capture('requests');
         await boot(const SuperAdminScreen(), UserRole.superAdmin);
         await capture('superadmin');
         await tester.pumpWidget(const SizedBox.shrink());

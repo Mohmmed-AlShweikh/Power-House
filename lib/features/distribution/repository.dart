@@ -22,47 +22,67 @@ class DistributionRepository {
     }
     final ids = List<String>.from(r.data()!['subscriberIds']);
     var sent = 0, skipped = 0, failed = 0, notified = 0;
-    for (var i = 0; i < ids.length; i++) {
-      final sid = ids[i];
-      try {
-        final result = await store.db.runTransaction((tx) async {
-          final ref = store.db.collection('cycleBills').doc('${rid}_$sid'),
-              snap = await tx.get(ref);
-          final b = snap.data();
-          if (b == null || b['generatorId'] != a.generatorId) {
-            throw StateError('فاتورة غير متاحة');
-          }
-          if (b['published'] == true &&
-              (b['publicationRecipient'] ?? '') == b['userId']) {
+    Future<void> publishChunk(List<String> subscriberIds) async {
+      final results = await store.db.runTransaction((tx) async {
+        final bills = store.db.collection('cycleBills');
+        final snapshots = await Future.wait(
+          subscriberIds.map((sid) => tx.get(bills.doc('${rid}_$sid'))),
+        );
+        return snapshots.map((snap) {
+          final bill = snap.data();
+          if (bill == null || bill['generatorId'] != a.generatorId) return -1;
+          final uid = bill['userId'] as String;
+          if (bill['published'] == true &&
+              (bill['publicationRecipient'] ?? '') == uid) {
             return 0;
           }
-          final uid = b['userId'] as String;
-          tx.update(ref, {'published': true, 'publicationRecipient': uid});
+          tx.update(
+              snap.reference, {'published': true, 'publicationRecipient': uid});
           if (uid.isNotEmpty) {
-            tx.set(store.db.collection('alerts').doc('cycle_${ref.id}'), {
+            tx.set(store.db.collection('alerts').doc('cycle_${snap.id}'), {
               'generatorId': a.generatorId,
               'userId': uid,
               'title': 'فاتورة جولة جديدة',
               'body': 'تم إصدار فاتورة قراءة جديدة. راجع كشف حساب الجولات.',
               'type': 'newBill',
               'read': false,
-              'createdAt': DateTime.now().millisecondsSinceEpoch
+              'createdAt': DateTime.now().millisecondsSinceEpoch,
             });
           }
           return uid.isEmpty ? 1 : 2;
-        });
-        if (result == 0) {
+        }).toList();
+      });
+      for (final result in results) {
+        if (result < 0) {
+          failed++;
+        } else if (result == 0) {
           skipped++;
         } else {
           sent++;
           if (result == 2) notified++;
         }
-      } catch (e) {
-        failed++;
-        if (e is FirebaseException &&
-            ['unavailable', 'deadline-exceeded'].contains(e.code)) {
-          failed += ids.length - i - 1;
+      }
+    }
+
+    // Alert authorization reads a membership document per recipient.
+    const chunkSize = 8;
+    for (var start = 0; start < ids.length; start += chunkSize) {
+      final end = (start + chunkSize).clamp(0, ids.length);
+      final chunk = ids.sublist(start, end);
+      try {
+        await publishChunk(chunk);
+      } on FirebaseException catch (error) {
+        if (['unavailable', 'deadline-exceeded'].contains(error.code)) {
+          failed += ids.length - start;
           break;
+        }
+        // A bad recipient should not block other bills in the group.
+        for (final sid in chunk) {
+          try {
+            await publishChunk([sid]);
+          } on FirebaseException {
+            failed++;
+          }
         }
       }
     }

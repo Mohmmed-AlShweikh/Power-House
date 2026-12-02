@@ -252,7 +252,7 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen> with Widget
         PortalPanel(child: Text(ref.watch(loginNoticeProvider)!)),
       if (mode == CredentialMode.create) ...[
         const Text(
-            'أنشئ حسابك بالبريد الإلكتروني، ثم أكمل طلب الانضمام إلى مولدك.'),
+            'أنشئ حسابك بالبريد الإلكتروني، ثم اربط اشتراكك أو سجّل مولّدك.'),
         Row(children: [
           for (final role in [UserRole.consumer, UserRole.admin])
             Expanded(

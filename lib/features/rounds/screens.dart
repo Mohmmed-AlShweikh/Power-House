@@ -1,3 +1,4 @@
+import '../distribution/providers.dart';
 import '../metering/providers.dart';
 import 'overview.dart';
 import '../finance/providers.dart';
@@ -32,6 +33,19 @@ class RoundScreen extends ConsumerWidget {
     final readingState = ref.watch(roundReadingsProvider(rid));
     final readings = readingState.valueOrNull;
     final values = {for (final d in readings?.docs ?? []) d.id: d.data()};
+    final settings =
+        data == null ? null : BillingSettings.fromMap(data['settings']);
+    final calculations = <String, BillingCalculation>{
+      if (settings != null)
+        for (final entry in values.entries)
+          entry.key: calculateBill(
+            previousMilli: entry.value['previousMilli'],
+            currentMilli: entry.value['currentMilli'],
+            settings: settings,
+            newMeter: entry.value['newMeter'] == true,
+            startingMilli: entry.value['startingMilli'],
+          ),
+    };
     return Scaffold(
         appBar: AppBar(title: const Text('قراءات الجولة')),
         body: ListView(padding: PortalTokens.pagePadding, children: [
@@ -53,22 +67,30 @@ class RoundScreen extends ConsumerWidget {
                   onPressed: () => featureAction(context,
                       () => ref.read(roundsRepositoryProvider).prepare(rid))),
             if(data['status']=='preparing') TextButton(onPressed:()async{if(await featureConfirm(context,'إلغاء الجولة دون حذف بيانات المشتركين؟')&&context.mounted)await featureAction(context,()=>ref.read(roundsRepositoryProvider).cancelPreparation(rid));},child:const Text('إلغاء الجولة')),
-            if (['open', 'closing'].contains(data['status']))
+            if (readings != null && ['open', 'closing'].contains(data['status'])) ...[
+              Text('مسودات: ${readings.size} • عدادات غير مقروءة: ${(data['subscriberIds'] as List).length - readings.size}'),
+              PortalLabelValue(
+                label: 'إجمالي الفواتير الحالية',
+                value: '₪${formatFixed(calculations.values.fold(0, (total, bill) => total + bill.amountAgorot), 2)}',
+              ),
+            ],
+            if (['open', 'closing', 'closed'].contains(data['status']))
               PortalActionButton(
-                  label: data['status'] == 'closing'
-                      ? 'استئناف إصدار الفواتير'
-                      : 'إغلاق الجولة وإصدار الفواتير',
+                  label: 'إصدار جميع الفواتير',
                   onPressed: () async {
-                    if (await featureConfirm(context,
-                            'إغلاق الجولة وإصدار فاتورة واحدة لكل مشترك؟') &&
-                        context.mounted) {
-                      await featureAction(
-                          context,
-                          () => ref
-                              .read(roundsRepositoryProvider)
-                              .closeRound(rid));
+                    if (await featureConfirm(context, 'إصدار فاتورة واحدة لكل مشترك؟') && context.mounted) {
+                      final rounds = ref.read(roundsRepositoryProvider);
+                      final distribution = ref.read(distributionRepositoryProvider);
+                      await featureAction(context, () async {
+                        await rounds.closeRound(rid);
+                        final result = await distribution.publish(rid);
+                        if (result.failed > 0) {
+                          throw StateError('تعذّر نشر ${result.failed} فاتورة. اضغط إصدار جميع الفواتير لإعادة المحاولة.');
+                        }
+                      });
                     }
                   })
+
           ],
           FeatureData(
               value: ref.watch(roundAssignmentsProvider(rid)),
@@ -80,16 +102,7 @@ class RoundScreen extends ConsumerWidget {
                         final staff=ref.watch(meterStaffProvider).valueOrNull?.docs.where((d)=>d.id==row.readerUid).toList();
                         final readerName=row.readerUid==ref.read(authProvider).user?.uid?'صاحب المولد':staff?.isNotEmpty==true?staff!.single.data()['name']:'قارئ غير معروف';
                         final reading = values[d.id];
-                        BillingCalculation? calc;
-                        if (reading != null && data != null) {
-                          calc = calculateBill(
-                              previousMilli: row.previousMilli,
-                              currentMilli: reading['currentMilli'],
-                              settings:
-                                  BillingSettings.fromMap(data['settings']),
-                              newMeter: reading['newMeter'] == true,
-                              startingMilli: reading['startingMilli']);
-                        }
+                        final calc = calculations[d.id];
                         return PortalPanel(
                             child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -115,6 +128,19 @@ class RoundScreen extends ConsumerWidget {
                                         : 'المبلغ المحسوب',
                                     value:
                                         '₪${formatFixed(calc.amountAgorot, 2)}'),
+                              if (reading?['draftBill'] case final Map draft)
+                                PortalLabelValue(
+                                  label: 'الإجمالي مع الرصيد السابق',
+                                  value: '₪${formatFixed(draft['totalAgorot'] as int, 2)}',
+                                ),
+                              if (reading?['photoUrl'] case final String url)
+                                ExpansionTile(
+                                  title: const Text('صورة العداد'),
+                                  children: [
+                                    Image.network(url, height: 220, fit: BoxFit.contain,
+                                      errorBuilder: (_, __, ___) => const Text('تعذّر تحميل صورة العداد')),
+                                  ],
+                                ),
                               if (data?['status'] == 'open')
                                 Wrap(children: [
                                   TextButton(
@@ -230,6 +256,12 @@ class CycleStatementScreen extends ConsumerWidget {
                                     style: Theme.of(context)
                                         .textTheme
                                         .headlineMedium),
+                                if (d.data().containsKey('previousBalanceAgorot')) ...[
+                                  PortalLabelValue(label: 'الرصيد السابق',
+                                    value: '₪${formatFixed(bill.previousBalance, 2)}'),
+                                  PortalLabelValue(label: 'الإجمالي مع الرصيد السابق',
+                                    value: '₪${formatFixed(bill.total, 2)}'),
+                                ],
                                 PortalLabelValue(
                                     label: 'السابقة / الحالية',
                                     value:

@@ -53,48 +53,6 @@ void main() {
     expect(calls, 1);
   });
   test(
-      'picker waits for authentication and reloads automatically for a new UID without profile',
-      () async {
-    final db = FakeFirebaseFirestore(), auth = MultiAuthFixture();
-    await db.collection('generatorDirectory').doc('g').set({
-      'name': 'مولد',
-      'sector': 'غزة',
-      'status': 'approved',
-      'subscriptionStatus': 'active'
-    });
-    for (final gid in ['a', 'b']) {
-      await db
-          .collection('generators')
-          .doc(gid)
-          .set({'status': 'approved', 'subscriptionStatus': 'active'});
-    }
-    final container = ProviderContainer(overrides: [
-      firestoreProvider.overrideWithValue(db),
-      authProvider.overrideWith((ref) => auth)
-    ]);
-    addTearDown(container.dispose);
-    final sub = container.listen(generatorDirectoryProvider, (_, __) {});
-    addTearDown(sub.close);
-    await Future<void>.delayed(Duration.zero);
-    expect(container.read(generatorDirectoryProvider).isLoading, true);
-    auth.replace(AuthState(
-        user: PhoneUser('new'),
-        startupResolved: true,
-        loading: false,
-        needsRegistration: true));
-    expect((await container.read(generatorDirectoryProvider.future)).single.id,
-        'g');
-    auth.replace(const AuthState(startupResolved: true, loading: false));
-    expect(container.read(generatorDirectoryProvider).isLoading, true);
-    auth.replace(AuthState(
-        user: PhoneUser('second'),
-        startupResolved: true,
-        loading: false,
-        needsRegistration: true));
-    expect((await container.read(generatorDirectoryProvider.future)).single.id,
-        'g');
-  });
-  test(
       'tenant lists wait for profile and role then switch scope on membership change',
       () async {
     final db = FakeFirebaseFirestore(),

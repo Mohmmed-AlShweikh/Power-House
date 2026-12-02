@@ -1,3 +1,6 @@
+import '../features/subscriptions/screen.dart';
+import '../features/metering/lookup.dart';
+import '../features/subscriber_import/screen.dart';
 import '../features/distribution/screens.dart';
 import '../features/finance/screen.dart';
 import '../features/rounds/screens.dart';
@@ -128,6 +131,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path:'/rounds',builder:(_,__)=>const RoundsScreen()),
       GoRoute(path:'/round/:id',builder:(_,s)=>RoundScreen(s.pathParameters['id']!)),
       GoRoute(path:'/cycle-statement',builder:(_,__)=>const CycleStatementScreen()),
+      GoRoute(path:'/link-subscription',builder:(_,__)=>const LinkSubscriptionScreen()),
+      GoRoute(path:'/subscriber-import',builder:(_,__)=>const SubscriberImportScreen()),
+      GoRoute(path:'/reader/subscriber/:id',builder:(_,s)=>MeterSubscriberScreen(s.pathParameters['id']!)),
       GoRoute(path:'/reader',builder:(_,__)=>const MeterReaderScreen()),
       GoRoute(path:'/reader-join',builder:(_,__)=>const ReaderJoinScreen()),
       GoRoute(path:'/meter-staff',builder:(_,__)=>const MeterStaffScreen()),

@@ -1,0 +1,5 @@
+.work/
+output/
+node_modules/
+*.key.json
+service-account*.json

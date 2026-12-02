@@ -53,10 +53,7 @@ void main() {
           subscribersProvider.overrideWith((ref) => Stream.value([subscriber])),
           subscribersMapProvider.overrideWith(
               (ref) => Stream.value({'fixture': subscriber.name})),
-          consumerRequestsProvider.overrideWith(
-              (ref) => ref.watch(pendingUsersProvider.future).asStream()),
-          pendingUsersProvider
-              .overrideWith((ref) => Stream.value(<UserProfile>[])),
+
           complaintsProvider.overrideWith((ref) => Stream.value(<Complaint>[])),
           alertsProvider('').overrideWith((ref) => Stream.value(<AppAlert>[])),
           consumptionProvider('').overrideWith((ref) => Stream.value(
@@ -90,7 +87,6 @@ void main() {
     final visibleType = admin
         ? [
             '_DashboardTab',
-            '_PendingUsersTab',
             '_SubscribersTab',
             '_BillsTab',
             '_ComplaintsTab',
@@ -138,7 +134,7 @@ void main() {
     testWidgets('admin page/title/nav stay synced in RTL ${brightness.name}',
         (tester) async {
       await boot(tester, UserRole.admin, brightness);
-      const pages = [0, 2, 3, 4];
+      const pages = [0, 1, 2, 3];
       const labels = ['نظرة عامة', 'المشتركون', 'الفواتير', 'الشكاوى'];
       for (var i = 0; i < labels.length; i++) {
         await tap(tester, labels[i]);
@@ -154,7 +150,6 @@ void main() {
               .selected,
           4);
       for (final label in [
-        'الطلبات',
         'ملفي',
         'السعر وجدول التشغيل',
         'تبديل المظهر',
@@ -166,8 +161,8 @@ void main() {
       // Dismiss without selection: retain previous page/title/selection.
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      synced(tester, 4, 3, 'الشكاوى');
-      for (final entry in [(1, 'الطلبات'), (5, 'ملفي')]) {
+      synced(tester, 3, 3, 'الشكاوى');
+      for (final entry in [(4, 'ملفي')]) {
         await tap(tester, 'المزيد');
         await tester.tap(find.widgetWithText(ListTile, entry.$2));
         await tester.pumpAndSettle();
@@ -180,11 +175,11 @@ void main() {
       expect(find.byType(TextField), findsOneWidget);
       await tester.tap(find.byIcon(Icons.close).last);
       await tester.pumpAndSettle();
-      synced(tester, 5, 4, 'ملفي');
+      synced(tester, 4, 4, 'ملفي');
       await tap(tester, 'المزيد');
       await tester.tap(find.text('تبديل المظهر'));
       await tester.pumpAndSettle();
-      synced(tester, 5, 4, 'ملفي');
+      synced(tester, 4, 4, 'ملفي');
       await tap(tester, 'نظرة عامة');
       synced(tester, 0, 0, 'نظرة عامة');
     });
@@ -205,15 +200,6 @@ void main() {
   testWidgets('admin lazily retains subscriber search and bill filter state',
       (tester) async {
     await boot(tester, UserRole.admin, Brightness.light);
-    final container =
-        ProviderScope.containerOf(tester.element(find.byType(AdminScreen)));
-    // Unvisited tabs do not subscribe early just because state is retained.
-    expect(container.exists(pendingUsersProvider), isFalse);
-    expect(
-        find.byWidgetPredicate(
-            (w) => w.runtimeType.toString() == '_PendingUsersTab',
-            skipOffstage: false),
-        findsNothing);
     await tap(tester, 'المشتركون');
     final search = find.byType(TextField);
     await tester.enterText(search, 'مشترك');
@@ -228,7 +214,7 @@ void main() {
         'مشترك');
     await tap(tester, 'الفواتير');
     expect(find.text('لا توجد فواتير'), findsOneWidget);
-    synced(tester, 3, 2, 'الفواتير');
+    synced(tester, 2, 2, 'الفواتير');
   });
 
   testWidgets(
@@ -240,7 +226,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('مراجعة'));
     await tester.pumpAndSettle();
-    synced(tester, 3, 2, 'الفواتير');
+    synced(tester, 2, 2, 'الفواتير');
     final container =
         ProviderScope.containerOf(tester.element(find.byType(AdminScreen)));
     expect(container.read(highlightedBillProvider), bill.id);

@@ -46,6 +46,7 @@ class FirebaseService {
         apiKey: AppConfig.firebaseApiKey,
         authDomain: AppConfig.firebaseAuthDomain,
         projectId: AppConfig.firebaseProjectId,
+        storageBucket: AppConfig.firebaseStorageBucket,
         messagingSenderId: AppConfig.firebaseMessagingSenderId,
         appId: AppConfig.firebaseAppId,
       ),
@@ -478,16 +479,6 @@ class FirebaseService {
     });
   }
 
-  // Approve a pending user or generator owner
-  Future<void> approveUser(String uid) async {
-    await _store.reviewConsumer(uid, true);
-  }
-
-  // Reject a pending user or generator owner
-  Future<void> rejectUser(String uid,
-      {String reason = 'لم تتم الموافقة على الطلب'}) async {
-    await _store.reviewConsumer(uid, false, reason: reason);
-  }
 }
 
 final firebaseServiceProvider = Provider<FirebaseService>((ref) =>

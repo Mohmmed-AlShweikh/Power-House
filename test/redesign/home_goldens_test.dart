@@ -165,8 +165,7 @@ void main() {
                   ])),
               complaintsProvider
                   .overrideWith((ref) => Stream.value(<Complaint>[])),
-              pendingUsersProvider
-                  .overrideWith((ref) => Stream.value(<UserProfile>[])),
+
               subscribersMapProvider
                   .overrideWith((ref) => Stream.value({'': 'محمد أحمد'})),
               monthlyBillStatsProvider.overrideWith((ref) =>
@@ -288,7 +287,7 @@ void main() {
             await tester.pumpAndSettle();
             expect(tester.takeException(), isNull);
           }
-          for (final label in ['الطلبات', 'ملفي']) {
+          for (final label in ['ملفي']) {
             await tester.tap(find.byKey(const ValueKey('nav-المزيد')));
             await tester.pumpAndSettle();
             await tester.tap(find.text(label).last);

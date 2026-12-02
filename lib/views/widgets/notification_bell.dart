@@ -150,11 +150,9 @@ class _SheetAlertCard extends StatelessWidget {
   PortalTone get _tone => switch (alert.type) {
         AlertType.generatorOn => PortalTone.working,
         AlertType.generatorOff => PortalTone.stopped,
-        AlertType.receiptApproved ||
-        AlertType.requestApproved =>
+        AlertType.receiptApproved =>
           PortalTone.success,
-        AlertType.receiptRejected ||
-        AlertType.requestRejected =>
+        AlertType.receiptRejected =>
           PortalTone.danger,
         _ => PortalTone.warning,
       };
@@ -168,9 +166,7 @@ class _SheetAlertCard extends StatelessWidget {
         AlertType.newSubscriber => Icons.person_add,
         AlertType.complaint => Icons.report,
         AlertType.newOwnerRequest => Icons.person_add_alt_1,
-        AlertType.newConsumerRequest => Icons.person_add,
-        AlertType.requestApproved => Icons.check_circle,
-        AlertType.requestRejected => Icons.cancel,
+        AlertType.paymentSubmitted => Icons.payments_outlined,
         AlertType.passwordReset => Icons.lock_reset,
       };
 

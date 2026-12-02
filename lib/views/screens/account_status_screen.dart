@@ -61,9 +61,7 @@ class AccountStatusScreen extends ConsumerWidget {
                           : rejected
                               ? 'لم تتم الموافقة على الطلب'
                               : pending
-                                  ? (profile?.role == UserRole.admin
-                                      ? 'طلب المولد قيد المراجعة من المشرف العام'
-                                      : 'بانتظار موافقة صاحب المولد')
+                                  ? 'طلب المولد قيد المراجعة من المشرف العام'
                                   : 'الحساب أو اشتراك المولد متوقف حالياً',
                       style: Theme.of(context).textTheme.titleMedium,
                       textAlign: TextAlign.center),

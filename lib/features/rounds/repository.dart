@@ -2,7 +2,6 @@ import '../../services/contact_fields.dart';
 import '../finance/ledger.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../services/tenant_store.dart';
-import '../../models/user_model.dart';
 import '../billing_settings/models.dart';
 import '../metering/models.dart';
 
@@ -24,7 +23,6 @@ class RoundsRepository {
       required String address,
       required String number,
       required int startingMilli,
-      String userId = '',
       String readerUid = ''}) async {
     final a = await owner();
     if (name.trim().isEmpty ||
@@ -37,21 +35,11 @@ class RoundsRepository {
         startingMilli > 1000000000) {
       throw const FormatException('بيانات المشترك غير صالحة');
     }
-    final id =
-        userId.isEmpty ? db.collection('billingSubscribers').doc().id : userId;
-    if (userId.isNotEmpty) {
-      final u = await store.checkedDocument('users', userId);
-      if (UserProfile.fromMap(userId, u.data()!).role != UserRole.consumer) {
-        throw StateError('الحساب ليس مشتركاً');
-      }
-    }
+    final id = db.collection('billingSubscribers').doc().id;
     await db.runTransaction((tx) async {
       final ref = doc('billingSubscribers', id);
       final old = await tx.get(ref);
       if (old.exists) throw StateError('المشترك مسجل مسبقاً');
-      final link =
-          userId.isEmpty ? null : await tx.get(doc('billingLinks', userId));
-      if (link?.exists == true) throw StateError('الحساب مرتبط مسبقاً');
       tx.set(ref, {
         'generatorId': a.generatorId,
         'name': name.trim(),
@@ -62,75 +50,20 @@ class RoundsRepository {
         'averageMilli': 0,
         'recentDifferences': <int>[],
         'readerUid': readerUid.isEmpty ? a.uid : readerUid,
-        'userId': userId,
+        'userId': '',
         'active': true,
         'lastRoundId': '',
         'linkPending': false
       });
-      if (userId.isNotEmpty) {
-        tx.set(doc('billingLinks', userId),
-            {'generatorId': a.generatorId, 'subscriberId': id});
-      }
       tx.set(doc('accountBalances', id), {
         'generatorId': a.generatorId,
         'subscriberId': id,
-        'userId': userId,
+        'userId': '',
         'billedAgorot': 0,
         'collectedAgorot': 0
       });
     });
     return id;
-  }
-
-  Future<void> linkAccount(String sid, String uid) async {
-    final a = await owner();
-    final user = await store.checkedDocument('users', uid);
-    if (UserProfile.fromMap(uid, user.data()!).role != UserRole.consumer) {
-      throw StateError('حساب مشترك مطلوب');
-    }
-    final ref = doc('billingSubscribers', sid);
-    await db.runTransaction((tx) async {
-      final s = await tx.get(ref),
-          link = await tx.get(doc('billingLinks', uid));
-      if (s.data()?['generatorId'] != a.generatorId ||
-          s.data()?['userId'] != '' ||
-          link.exists) {
-        throw StateError('الربط غير متاح');
-      }
-      tx.update(ref, {'userId': uid, 'linkPending': true});
-      tx.update(doc('accountBalances', sid), {'userId': uid});
-      tx.set(doc('billingLinks', uid),
-          {'generatorId': a.generatorId, 'subscriberId': sid});
-    });
-    // Resumable projection: repeat this repair safely after interrupted linking.
-    await repairLinks(sid);
-  }
-
-  Future<void> repairLinks(String sid) async {
-    final a = await owner();
-    final s = await doc('billingSubscribers', sid).get();
-    if (s.data()?['generatorId'] != a.generatorId) {
-      throw StateError('مشترك غير متاح');
-    }
-    final uid = s.data()!['userId'];
-    if (uid == '') return;
-    final bills = await db
-        .collection('cycleBills')
-        .where('generatorId', isEqualTo: a.generatorId)
-        .where('subscriberId', isEqualTo: sid)
-        .get();
-    for (final b in bills.docs) {
-      if (b.data()['userId'] != uid) await b.reference.update({'userId': uid});
-    }
-    final payments = await db
-        .collection('cyclePayments')
-        .where('generatorId', isEqualTo: a.generatorId)
-        .where('subscriberId', isEqualTo: sid)
-        .get();
-    for (final p in payments.docs) {
-      if (p.data()['userId'] != uid) await p.reference.update({'userId': uid});
-    }
-    await s.reference.update({'linkPending': false});
   }
 
   Future<void> editSubscriber(String sid,
@@ -160,6 +93,23 @@ class RoundsRepository {
     });
   }
 
+  Future<void> setStartingReading(String sid, int startingMilli) async {
+    final a = await owner();
+    if (startingMilli < 0 || startingMilli > 1000000000) {
+      throw const FormatException('قراءة البداية خارج النطاق');
+    }
+    await db.runTransaction((tx) async {
+      final subscriber = await tx.get(doc('billingSubscribers', sid));
+      final active = await tx.get(doc('readerRounds', a.generatorId));
+      final data = subscriber.data();
+      if (data?['generatorId'] != a.generatorId || data?['lastRoundId'] != '' ||
+          ['preparing', 'open', 'closing'].contains(active.data()?['status'])) {
+        throw StateError('يمكن تعديل قراءة البداية قبل أول جولة فقط');
+      }
+      tx.update(subscriber.reference, {'previousMilli': startingMilli});
+    });
+  }
+
   Future<String> openRound(DateTime date) async {
     final a = await owner();
     final subs = await db
@@ -167,8 +117,8 @@ class RoundsRepository {
         .where('generatorId', isEqualTo: a.generatorId)
         .where('active', isEqualTo: true)
         .get();
-    if (subs.docs.isEmpty || subs.size > 1000) {
-      throw StateError('يلزم 1–1000 مشترك في الجولة');
+    if (subs.docs.isEmpty || subs.size > 10000) {
+      throw StateError('يلزم 1–10000 مشترك في الجولة');
     }
     if(subs.docs.any((s)=>(s.data()['readerUid'] as String? ?? '').isEmpty))throw StateError('هناك مشتركون دون قارئ؛ أسند قارئاً قبل فتح الجولة');
     final settingsDoc = await doc('billingSettings', a.generatorId).get();
@@ -177,6 +127,7 @@ class RoundsRepository {
     }
     final settings = BillingSettings.fromMap(settingsDoc.data()!);
     settings.validate();
+    final period = DateTime.utc(date.year, date.month, date.day).millisecondsSinceEpoch;
     final rid = db.collection('billingRounds').doc().id;
     await db.runTransaction((tx) async {
       final active = await tx.get(doc('readerRounds', a.generatorId));
@@ -184,10 +135,16 @@ class RoundsRepository {
           !['closed', 'cancelled'].contains(active.data()?['status'])) {
         throw StateError('أكمل أو أغلق الجولة الحالية أولاً');
       }
+      final current = active.data();
+      final dateField = current?['status'] == 'closed' ? 'date' : 'lastClosedDate';
+      final lastClosedDate = current?[dateField] as int?;
+      if (lastClosedDate != null && period <= lastClosedDate) {
+        throw StateError('اختر فترة فوترة بعد الجولة الأخيرة');
+      }
       tx.set(doc('billingRounds', rid), {
         'generatorId': a.generatorId,
         'status': 'preparing',
-        'date': date.millisecondsSinceEpoch,
+        'date': period,
         'cycleDays': settings.cycleDays,
         'settings': settings.toMap(),
         'subscriberIds': subs.docs.map((s) => s.id).toList(),
@@ -197,8 +154,10 @@ class RoundsRepository {
         'generatorId': a.generatorId,
         'roundId': rid,
         'status': 'preparing',
-        'date': date.millisecondsSinceEpoch,
-        'cycleDays': settings.cycleDays
+        'date': period,
+        'cycleDays': settings.cycleDays,
+        'settings': settings.toMap(),
+        if (lastClosedDate != null) 'lastClosedDate': lastClosedDate,
       });
     });
     await prepare(rid);
@@ -216,21 +175,32 @@ class RoundsRepository {
         r.data()?['status'] != 'preparing') {
       throw StateError('جولة غير متاحة للتحضير');
     }
-    for (final sid in List<String>.from(r.data()!['subscriberIds'])) {
-      final s = (await doc('billingSubscribers', sid).get()).data()!;
-      final ref = doc('meterAssignments', '${rid}_$sid');
-      if ((await ref.get()).exists) {await ref.update({'readerUid':s['readerUid']});continue;}
-      await ref.set(MeterAssignment(
-              id: ref.id,
-              generatorId: a.generatorId,
-              readerUid: s['readerUid'],
-              roundId: rid,
-              name: s['name'],
-              address: s['address'],
-              number: s['number'],
-              previousMilli: s['previousMilli'],
-              averageMilli: s['averageMilli'])
-          .toMap());
+    final ids = List<String>.from(r.data()!['subscriberIds']);
+    for (var start = 0; start < ids.length; start += 16) {
+      final chunk = ids.skip(start).take(16);
+      await Future.wait(chunk.map((sid) async {
+        final ref = doc('meterAssignments', '${rid}_$sid');
+        final results = await Future.wait([
+          doc('billingSubscribers', sid).get(),
+          ref.get(),
+        ]);
+        final subscriber = results.first.data()!;
+        if (results.last.exists) {
+          await ref.update({'readerUid': subscriber['readerUid']});
+          return;
+        }
+        await ref.set(MeterAssignment(
+          id: ref.id,
+          generatorId: a.generatorId,
+          readerUid: subscriber['readerUid'],
+          roundId: rid,
+          name: subscriber['name'],
+          address: subscriber['address'],
+          number: subscriber['number'],
+          previousMilli: subscriber['previousMilli'],
+          averageMilli: subscriber['averageMilli'],
+        ).toMap());
+      }));
     }
     await db.runTransaction((tx) async {
       final fresh = await tx.get(r.reference),
@@ -343,22 +313,41 @@ class RoundsRepository {
     if (r.data()?['status'] == 'closed') return;
     final ids = List<String>.from(r.data()!['subscriberIds']);
     // Check all readings BEFORE freezing the round. Missing rows remain editable.
-    for (final sid in ids) {
-      if (!(await doc('meterReadings', '${rid}_$sid').get()).exists) {
+    for (var start = 0; start < ids.length; start += 24) {
+      final readings = await Future.wait(ids.skip(start).take(24)
+          .map((sid) => doc('meterReadings', '${rid}_$sid').get()));
+      if (readings.any((reading) => !reading.exists)) {
         throw StateError('أكمل جميع القراءات قبل الإغلاق');
       }
     }
-    final batch = db.batch();
-    batch.update(r.reference, {'status': 'closing'});
-    batch.update(doc('readerRounds', a.generatorId), {'status': 'closing'});
-    await batch.commit();
+    final activeRef = doc('readerRounds', a.generatorId);
+    final shouldIssue = await db.runTransaction((tx) async {
+      final round = (await tx.get(r.reference)).data()!;
+      final active = (await tx.get(activeRef)).data();
+      if (round['status'] == 'closed') return false;
+      if (active?['roundId'] != rid || !['open', 'closing'].contains(round['status'])) {
+        throw StateError('الجولة غير متاحة للإصدار');
+      }
+      if (round['status'] == 'open') {
+        tx.update(r.reference, {'status': 'closing'});
+        tx.update(activeRef, {'status': 'closing'});
+      }
+      return true;
+    });
+    if (!shouldIssue) return;
     for (final sid in ids) {
       await _issue(a, rid, sid);
     }
-    final end = db.batch();
-    end.update(r.reference, {'status': 'closed'});
-    end.update(doc('readerRounds', a.generatorId), {'status': 'closed'});
-    await end.commit();
+    await db.runTransaction((tx) async {
+      final round = (await tx.get(r.reference)).data()!;
+      final active = (await tx.get(activeRef)).data();
+      if (round['status'] == 'closed') return;
+      if (round['status'] != 'closing' || active?['roundId'] != rid) {
+        throw StateError('تغيرت الجولة أثناء الإصدار');
+      }
+      tx.update(r.reference, {'status': 'closed'});
+      tx.update(activeRef, {'status': 'closed', 'lastClosedDate': round['date']});
+    });
   }
 
   Future<void> _issue(TenantActor a, String rid, String sid) async {
@@ -390,6 +379,10 @@ class RoundsRepository {
           'outstandingAgorot': calc.amountAgorot
         }
       ]);
+      final previousBalance =
+          d['draftBill']?['previousBalanceAgorot'] as int? ??
+          ((balance.data()?['billedAgorot'] as int? ?? 0) -
+              (balance.data()?['collectedAgorot'] as int? ?? 0));
       tx.set(bill, {
         'generatorId': a.generatorId,
         'roundId': rid,
@@ -398,6 +391,7 @@ class RoundsRepository {
         'name': s['name'],
         'date': r['date'],
         'snapshot': calc.toMap(),
+        'previousBalanceAgorot': previousBalance,
         'amountAgorot': calc.amountAgorot,
         'paidAgorot': 0,
         'paymentSequence': 0,
@@ -407,6 +401,8 @@ class RoundsRepository {
         'revision': 0
       });
       tx.update(balance.reference, {
+        'lastReadingMilli': calc.currentMilli,
+        'lastReadingRoundId': rid,
         'billedAgorot':
             (balance.data()?['billedAgorot'] ?? 0) + calc.amountAgorot
       });
@@ -513,6 +509,8 @@ class RoundsRepository {
         date > DateTime.now().millisecondsSinceEpoch + 86400000) {
       throw const FormatException('بيانات الدفع غير صالحة');
     }
+    final generator = await doc('generators', a.generatorId).get();
+    final ownerUid = generator.data()?['ownerUid'] as String? ?? '';
     await db.runTransaction((tx) async {
       final bill = await tx.get(doc('cycleBills', billId));
       final b = bill.data();
@@ -541,6 +539,18 @@ class RoundsRepository {
       });
       tx.update(
           bill.reference, {'paymentSequence': seq, 'pendingPaymentId': pid});
+      if (ownerUid.isNotEmpty) {
+        tx.set(doc('alerts', 'payment_$pid'), {
+          'generatorId': a.generatorId,
+          'userId': ownerUid,
+          'title': 'دفعة بانتظار المراجعة',
+          'body': 'توجد دفعة جديدة في كشف حساب الجولات.',
+          'type': 'paymentSubmitted',
+          'paymentId': pid,
+          'read': false,
+          'createdAt': DateTime.now().millisecondsSinceEpoch,
+        });
+      }
     });
   }
 

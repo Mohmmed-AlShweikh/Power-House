@@ -26,16 +26,6 @@ Query<Map<String, dynamic>> scopedQuery(Ref ref, String collection,
         superAdmin:
             ref.watch(authProvider).profile?.role == UserRole.superAdmin);
 
-final generatorDirectoryProvider = StreamProvider<List<GeneratorAccount>>(
-    (ref) => ref
-        .watch(firestoreProvider)
-        .collection('generatorDirectory')
-        .where('status', isEqualTo: 'approved')
-        .where('subscriptionStatus', isEqualTo: 'active')
-        .autoSnapshots(ref, profileRequired: false)
-        .map((s) => s.docs
-            .map((d) => GeneratorAccount.fromMap(d.id, d.data()))
-            .toList()));
 final generatorRequestsProvider = StreamProvider<List<GeneratorAccount>>(
     (ref) => ref
             .watch(firestoreProvider)

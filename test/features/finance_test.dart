@@ -10,7 +10,7 @@ void main() {
       () async {
     final f = BillingFixture();
     await f.seed();
-    final rid = await f.closed(), id = '${rid}_c';
+    final rid = await f.closed(), id = '${rid}_${f.linkedId}';
     final finance = FinanceRepository(TenantStore(f.db, () => 'o'));
     await finance.rebuild();
     var control =

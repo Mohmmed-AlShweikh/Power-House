@@ -17,6 +17,7 @@ class UserProfile {
   final UserRole role;
   final ApprovalStatus approvalStatus;
   final SubscriptionStatus subscriptionStatus;
+  final bool subscriptionUnlinked;
   final int ampereLimit;
   final DateTime createdAt;
 
@@ -31,6 +32,7 @@ class UserProfile {
     required this.role,
     this.approvalStatus = ApprovalStatus.approved,
     this.subscriptionStatus = SubscriptionStatus.active,
+    this.subscriptionUnlinked = false,
     this.ampereLimit = 0,
     required this.createdAt,
   });
@@ -50,6 +52,7 @@ class UserProfile {
       approvalStatus: _parseApproval(map['status']),
       subscriptionStatus:
           _parseSubStatus(map['subscriptionStatus'] ?? 'active'),
+      subscriptionUnlinked: map['subscriptionUnlinked'] == true,
       ampereLimit: map['ampereLimit'] ?? 0,
       createdAt: _parseDate(map['createdAt']),
     );
@@ -66,6 +69,7 @@ class UserProfile {
         'role': _roleToString(role),
         'status': approvalStatus.name,
         'subscriptionStatus': subscriptionStatus.name,
+        if (subscriptionUnlinked) 'subscriptionUnlinked': true,
         'ampereLimit': ampereLimit,
         'createdAt': createdAt.millisecondsSinceEpoch,
       };
@@ -90,6 +94,7 @@ class UserProfile {
         role: role,
         approvalStatus: approvalStatus ?? this.approvalStatus,
         subscriptionStatus: subscriptionStatus ?? this.subscriptionStatus,
+        subscriptionUnlinked: subscriptionUnlinked,
         ampereLimit: ampereLimit ?? this.ampereLimit,
         createdAt: createdAt,
       );
