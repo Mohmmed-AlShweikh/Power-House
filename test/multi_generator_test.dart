@@ -261,6 +261,8 @@ void main() {
   });
   test('pending/suspended owners cannot review or issue invoices', () async {
     await owner('a');
+    await TenantStore(db, () => 'sa')
+        .reviewGenerator('a', GeneratorApproval.pending);
     await expectLater(
         TenantStore(db, () => 'a').requireOwner(), throwsStateError);
     await approve('a');
