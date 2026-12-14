@@ -213,7 +213,9 @@ service cloud.firestore {
       allow delete: if superAdmin();
     }
     function validGeneratorState(data) {
-      return data.get('isOn', false) is bool && data.get('pricePerKwh', 2) is number && data.get('pricePerKwh', 2) >= 0;
+      return data.get('operatingHours', 0) is int &&
+        data.get('operatingHours', 0) >= 0 && data.get('operatingHours', 0) <= 32767 &&
+        data.get('isOn', false) is bool && data.get('pricePerKwh', 2) is number && data.get('pricePerKwh', 2) >= 0;
     }
     function validGeneratorReview(data) {
       return data.status in ['pending','approved','rejected','suspended'] && data.subscriptionStatus in ['active','inactive'] &&
@@ -243,7 +245,7 @@ service cloud.firestore {
           getAfter(userPath(request.auth.uid)).data.generatorId == id);
       allow update: if (superAdmin() && validGeneratorReview(request.resource.data)) || (owner() && gid(me()) == id && validGeneratorState(request.resource.data) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'isOn', 'pricePerKwh', 'lastChanged', 'lastOnAt', 'lastOffAt', 'scheduledOnAt', 'scheduledOffAt']));
+          'isOn', 'pricePerKwh', 'lastChanged', 'lastOnAt', 'lastOffAt', 'scheduledOnAt', 'scheduledOffAt', 'operatingHours']));
       allow delete: if superAdmin();
     }
     match /billingSettings/{id} {
@@ -280,7 +282,7 @@ service cloud.firestore {
       allow read: if superAdmin() || (id == 'generator' && approved() && gid(me()) == 'default');
       allow create, update: if superAdmin() || (id == 'generator' && owner() && gid(me()) == 'default' && validGeneratorState(request.resource.data) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'isOn', 'pricePerKwh', 'lastChanged', 'lastOnAt', 'lastOffAt', 'scheduledOnAt', 'scheduledOffAt']));
+          'isOn', 'pricePerKwh', 'lastChanged', 'lastOnAt', 'lastOffAt', 'scheduledOnAt', 'scheduledOffAt', 'operatingHours']));
       allow delete: if superAdmin();
     }
     function own(data) { return approved() && data.userId == request.auth.uid && same(data); }

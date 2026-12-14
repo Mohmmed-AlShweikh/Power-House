@@ -1,7 +1,6 @@
+import 'package:generator_portal/models/generator_schedule.dart';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
-import 'package:flutter/rendering.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -90,6 +89,7 @@ void main() {
                         isOn: true,
                         pricePerKwh: 2,
                         lastChanged: now.subtract(const Duration(hours: 2)),
+                        schedule: const GeneratorSchedule(1551),
                         scheduledOnAt: DateTime(2026, 1, 1, 8),
                         scheduledOffAt: DateTime(2026, 1, 1, 20),
                       ))),
@@ -213,8 +213,8 @@ void main() {
         expect(tester.getRect(find.byType(PortalBrandMark)).right,
             lessThanOrEqualTo(430));
         await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
-        expect(find.text('المولد يعمل الآن'), findsOneWidget);
-        expect(Directionality.of(tester.element(find.text('المولد يعمل الآن'))),
+        expect(find.text('جدول التشغيل'), findsOneWidget);
+        expect(Directionality.of(tester.element(find.text('جدول التشغيل'))),
             TextDirection.rtl);
         await expectLater(find.byKey(const ValueKey('golden')),
             matchesGoldenFile('../../screenshots/redesign/$name.png'));
@@ -260,24 +260,9 @@ void main() {
                   '../../screenshots/redesign/consumer/${surface}_${brightness.name}.png'));
         }
 
-        Future<void> zoom(String key, String surface) async {
-          final boundary = tester
-              .renderObject<RenderRepaintBoundary>(find.byKey(ValueKey(key)));
-          await tester.runAsync(() async {
-            final img = await boundary.toImage(pixelRatio: 3);
-            final bytes = await img.toByteData(format: ui.ImageByteFormat.png);
-            final dir = Directory('screenshots/redesign/details')
-              ..createSync(recursive: true);
-            File('${dir.path}/${surface}_${brightness.name}.png')
-                .writeAsBytesSync(bytes!.buffer.asUint8List());
-            img.dispose();
-          });
-        }
-
         auditText();
         if (role == UserRole.admin) {
-          await zoom('generator-switch-zoom', 'admin_switch');
-          await zoom('generator-price-zoom', 'admin_price');
+          expect(find.byType(Switch), findsNothing);
           for (final label in [
             'المشتركون',
             'الفواتير',

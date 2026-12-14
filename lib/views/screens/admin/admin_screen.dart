@@ -1,3 +1,5 @@
+import '../../widgets/generator_schedule_panel.dart';
+import 'generator_settings_sheet.dart';
 import '../../../features/rounds/providers.dart';
 import 'package:generator_portal/views/widgets/portal_numeric_field.dart';
 import '../../widgets/profile_edit_sheet.dart';
@@ -154,21 +156,7 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
                               title: const Text('السعر وجدول التشغيل'),
                               onTap: () {
                                 Navigator.pop(sheetContext);
-                                final gen = ref.read(generatorProvider);
-                                _DashboardTab._showGeneratorSettingsSheet(
-                                    context,
-                                    gen.when(
-                                        data: (g) => g.pricePerKwh,
-                                        loading: () => 2.0,
-                                        error: (_, __) => 2.0),
-                                    gen.when(
-                                        data: (g) => g.scheduledOnAt,
-                                        loading: () => null,
-                                        error: (_, __) => null),
-                                    gen.when(
-                                        data: (g) => g.scheduledOffAt,
-                                        loading: () => null,
-                                        error: (_, __) => null));
+                                showGeneratorSettings(context, ref);
                               }),
                           ListTile(leading: const Icon(Icons.calculate_outlined), title: const Text('إعدادات الفوترة'), onTap: () { Navigator.pop(sheetContext); context.push('/billing-settings'); }),
                           ListTile(leading: const Icon(Icons.send_outlined),title:const Text('إرسال الفواتير'),onTap:(){Navigator.pop(sheetContext);context.push('/distribution');}),
@@ -236,11 +224,7 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
                       key: const ValueKey('admin-pages'),
                       index: _index,
                       children: [
-                        _DashboardTab(onToggle: (v) async {
-                          await FirebaseService().toggleGenerator(v);
-                          await NotificationService()
-                              .notifyAllUsersGeneratorState(v);
-                        }),
+                        const _DashboardTab(),
                         _visited.contains(1)
                             ? const _PendingUsersTab()
                             : const SizedBox.shrink(),
@@ -295,28 +279,12 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
 // ── Dashboard Tab ─────────────────────────────────────────────────────────────
 
 class _DashboardTab extends ConsumerWidget {
-  final ValueChanged<bool> onToggle;
-  const _DashboardTab({required this.onToggle});
+  const _DashboardTab();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final genAsync = ref.watch(generatorProvider);
-    final isOn = genAsync.when(
-        data: (g) => g.isOn, loading: () => true, error: (_, __) => false);
-    final lastChanged = genAsync.when(
-        data: (g) => g.lastChanged,
-        loading: () => null,
-        error: (_, __) => null);
-    final currentPrice = genAsync.when(
-        data: (g) => g.pricePerKwh, loading: () => 2.0, error: (_, __) => 2.0);
-    final scheduledOnAt = genAsync.when(
-        data: (g) => g.scheduledOnAt,
-        loading: () => null,
-        error: (_, __) => null);
-    final scheduledOffAt = genAsync.when(
-        data: (g) => g.scheduledOffAt,
-        loading: () => null,
-        error: (_, __) => null);
+    final generator = settledValue<GeneratorState?>(genAsync, null);
     final stats = ref.watch(monthlyBillStatsProvider);
     final subsAsync = ref.watch(subscribersProvider);
     final complaintsAsync = ref.watch(complaintsProvider);
@@ -346,13 +314,10 @@ class _DashboardTab extends ConsumerWidget {
           PortalTokens.gutter,
           PortalTokens.navClearance + MediaQuery.paddingOf(context).bottom),
       child: Column(children: [
-        _GeneratorToggleCard(
-            isOn: isOn,
-            lastChanged: lastChanged,
-            pricePerKwh: currentPrice,
-            scheduledOnAt: scheduledOnAt,
-            scheduledOffAt: scheduledOffAt,
-            onToggle: onToggle),
+        GeneratorSchedulePanel(
+          schedule: generator?.schedule,
+          onEdit: generator == null ? null : () => showGeneratorSettings(context, ref),
+        ),
         PortalSection('ملخص فواتير $currentMonth'),
         PortalMetricPair(
             first: PortalMetric(
@@ -395,268 +360,6 @@ class _DashboardTab extends ConsumerWidget {
     );
   }
 
-  static void _showGeneratorSettingsSheet(
-    BuildContext context,
-    double currentPrice,
-    DateTime? scheduledOnAt,
-    DateTime? scheduledOffAt,
-  ) {
-    showPortalFormSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (context) {
-        final priceController =
-            TextEditingController(text: currentPrice.toStringAsFixed(2));
-        var onTime = scheduledOnAt != null
-            ? TimeOfDay.fromDateTime(scheduledOnAt)
-            : const TimeOfDay(hour: 8, minute: 0);
-        var offTime = scheduledOffAt != null
-            ? TimeOfDay.fromDateTime(scheduledOffAt)
-            : const TimeOfDay(hour: 20, minute: 0);
-
-        Future<void> pickTime(bool isOnTime) async {
-          final result = await showTimePicker(
-            context: context,
-            initialTime: isOnTime ? onTime : offTime,
-          );
-          if (result == null) return;
-          if (isOnTime) {
-            onTime = result;
-          } else {
-            offTime = result;
-          }
-        }
-
-        String formatTime(TimeOfDay time) {
-          final hour = time.hour.toString().padLeft(2, '0');
-          final minute = time.minute.toString().padLeft(2, '0');
-          return '$hour:$minute';
-        }
-
-        return Padding(
-          padding: const EdgeInsets.only(
-            left: 24,
-            right: 24,
-            top: 24,
-            bottom: 24,
-          ),
-          child: StatefulBuilder(builder: (context, setState) {
-            return SingleChildScrollView(
-                child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text('السعر وجدول التشغيل',
-                          style: Theme.of(context).textTheme.titleLarge),
-                    ),
-                    IconButton(
-                        onPressed: () => Navigator.pop(context),
-                        icon: const Icon(Icons.close)),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Text('السعر الحالي للوحدة',
-                    style: Theme.of(context).textTheme.bodySmall),
-                const SizedBox(height: 8),
-                PortalNumericField(
-                  controller: priceController,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(
-                    hintText: 'مثال: 2.50',
-                    border: OutlineInputBorder(
-                        borderRadius:
-                            BorderRadius.circular(PortalTokens.radiusPanel)),
-                    filled: true,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text('توقيت تشغيل المولد',
-                    style: Theme.of(context).textTheme.bodySmall),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton(
-                        onPressed: () async {
-                          await pickTime(true);
-                          setState(() {});
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor:
-                              Theme.of(context).colorScheme.primary,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(
-                                  PortalTokens.radiusPanel)),
-                        ),
-                        child: Text('تشغيل ${formatTime(onTime)}'),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ElevatedButton(
-                        onPressed: () async {
-                          await pickTime(false);
-                          setState(() {});
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor:
-                              Theme.of(context).colorScheme.primary,
-                          foregroundColor:
-                              Theme.of(context).colorScheme.onPrimary,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(
-                                  PortalTokens.radiusPanel)),
-                        ),
-                        child: Text('إيقاف ${formatTime(offTime)}'),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: () async {
-                      final price = double.tryParse(
-                          priceController.text.trim().replaceAll(',', '.'));
-                      if (price == null || price <= 0) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('أدخل سعرًا صالحًا.')),
-                        );
-                        return;
-                      }
-                      try {
-                        final now = DateTime.now();
-                        await FirebaseService().updatePricePerKwh(price);
-                        await FirebaseService().updateGeneratorSchedule(
-                          scheduledOnMillis: DateTime(now.year, now.month,
-                                  now.day, onTime.hour, onTime.minute)
-                              .millisecondsSinceEpoch,
-                          scheduledOffMillis: DateTime(now.year, now.month,
-                                  now.day, offTime.hour, offTime.minute)
-                              .millisecondsSinceEpoch,
-                        );
-                        if (context.mounted) {
-                          completePortalSave(context,message:'تم تحديث السعر والجدول بنجاح.');
-                        }
-                      } catch (e) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                                content: Text('فشل التحديث: ${e.toString()}')),
-                          );
-                        }
-                      }
-                    },
-                    style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.circular(PortalTokens.radiusPanel)),
-                    ),
-                    child: const Text('حفظ التعديلات'),
-                  ),
-                ),
-              ],
-            ));
-          }),
-        );
-      },
-    );
-  }
-}
-
-class _GeneratorToggleCard extends StatelessWidget {
-  final bool isOn;
-  final DateTime? lastChanged;
-  final double pricePerKwh;
-  final DateTime? scheduledOnAt;
-  final DateTime? scheduledOffAt;
-  final ValueChanged<bool> onToggle;
-
-  const _GeneratorToggleCard({
-    required this.isOn,
-    this.lastChanged,
-    required this.pricePerKwh,
-    this.scheduledOnAt,
-    this.scheduledOffAt,
-    required this.onToggle,
-  });
-
-  String _runningFor() {
-    if (!isOn) return 'اضغط لتشغيل المولد';
-    if (lastChanged == null) return 'يعمل الآن';
-    final diff = DateTime.now().difference(lastChanged!);
-    if (diff.inDays > 1) return 'يعمل منذ ${diff.inDays} أيام';
-    if (diff.inDays == 1) return 'يعمل منذ يوم واحد';
-    if (diff.inHours > 1) return 'يعمل منذ ${diff.inHours} ساعات';
-    if (diff.inHours == 1) return 'يعمل منذ ساعة واحدة';
-    if (diff.inMinutes > 1) return 'يعمل منذ ${diff.inMinutes} دقائق';
-    if (diff.inMinutes == 1) return 'يعمل منذ دقيقة';
-    return 'يعمل الآن';
-  }
-
-  String _formatTime(DateTime? dt) {
-    if (dt == null) return 'غير محدد';
-    final hour = dt.hour.toString().padLeft(2, '0');
-    final minute = dt.minute.toString().padLeft(2, '0');
-    return '$hour:$minute';
-  }
-
-  @override
-  Widget build(BuildContext context) => PortalGeneratorPanel(
-        isOn: isOn,
-        detail: _runningFor(),
-        tariff: '₪${pricePerKwh.toStringAsFixed(2)}',
-        scheduledOnValue: _formatTime(scheduledOnAt),
-        scheduledOffValue: _formatTime(scheduledOffAt),
-        onToggle: (v) => _confirmToggle(context, v),
-      );
-
-  void _confirmToggle(BuildContext context, bool v) {
-    showDialog(
-      context: context,
-      builder: (context) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          scrollable: true,
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(PortalTokens.radiusPanel)),
-          title: Text(v ? 'تشغيل المولد؟' : 'إيقاف المولد؟'),
-          content: Text(v
-              ? 'هل تريد تشغيل المولد وإعادة التيار للمشتركين؟'
-              : 'هل تريد إيقاف المولد وقطع التيار عن جميع المشتركين؟'),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('إلغاء')),
-            ElevatedButton(
-              onPressed: () {
-                Navigator.pop(context);
-                onToggle(v);
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: v
-                    ? PortalTone.success.colors(context).$1
-                    : PortalTone.danger.colors(context).$1,
-                minimumSize:
-                    const Size(PortalTokens.target, PortalTokens.target),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-              ),
-              child: Text(v ? 'تشغيل' : 'إيقاف'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 class _RecentActivity extends ConsumerWidget {

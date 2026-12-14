@@ -228,15 +228,8 @@ void main() {
       }
 
       await capture('overview');
-      // Assert actual label/value columns, independently of bidi glyph appearance.
-      final price = find.byKey(const ValueKey('generator-price-zoom'));
-      final texts = find.descendant(of: price, matching: find.byType(Text));
-      expect(tester.getCenter(texts.first).dx,
-          greaterThan(tester.getCenter(texts.last).dx));
-      await tester.tap(find.byType(Switch).first);
-      await tester.pumpAndSettle();
-      await capture('generator_confirmation');
-      await dismiss();
+      expect(find.text('جدول التشغيل'), findsOneWidget);
+      expect(find.byType(Switch), findsNothing);
       await nav('المشتركون');
       await capture('subscribers');
       await tester
@@ -294,11 +287,11 @@ void main() {
       await tester.tap(find.text('السعر وجدول التشغيل'));
       await tester.pumpAndSettle();
       await capture('generator_settings');
-      await tester.tap(find.text('تشغيل 08:00'));
+      final firstHour = find.widgetWithText(FilterChip, '9:00 ص');
+      await tester.ensureVisible(firstHour);
+      await tester.tap(firstHour);
       await tester.pumpAndSettle();
-      await capture('time_picker');
-      Navigator.of(tester.element(find.byType(TimePickerDialog))).pop();
-      await tester.pumpAndSettle();
+      expect(tester.widget<FilterChip>(firstHour).selected, isTrue);
       await tester.tap(find.byIcon(Icons.close).last);
       await tester.pumpAndSettle();
       semantics.dispose();
