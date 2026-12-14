@@ -45,7 +45,6 @@ void main() {
         (await db.collection('users').doc('private-owner').get()).data()!;
     final gid = user['generatorId'] as String;
     expect(gid, isNot('private-owner'));
-    await approve(gid);
     expect(
         (await db.collection('generatorDirectory').doc(gid).get()).data()!.keys,
         unorderedEquals(['name', 'sector', 'status', 'subscriptionStatus']));
@@ -63,17 +62,17 @@ void main() {
     expect(cleared.profile, isNull);
   });
   test(
-      'owner enrollment atomically creates pending private records, not public directory',
+      'owner enrollment atomically activates the private records and public directory',
       () async {
     await owner('a');
     final user = (await db.collection('users').doc('a').get()).data()!;
     expect(user['generatorId'], 'a');
-    expect(user['status'], 'pending');
+    expect(user['status'], 'approved');
     expect(user['role'], 'generator_owner');
     expect(
         (await db.collection('generators').doc('a').get()).data()!['ownerUid'],
         'a');
-    expect((await db.collection('generatorDirectory').get()).docs, isEmpty);
+    expect((await db.collection('generatorDirectory').get()).docs.single.data()['status'], 'approved');
     await expectLater(owner('a'), throwsStateError);
   });
 
@@ -98,7 +97,8 @@ void main() {
         subscriptionStatus: 'active');
     await consumer('c', 'a');
     expect((await db.collection('users').doc('c').get()).data()!['status'],
-        'pending');
+        'approved');
+    expect((await db.collection('users').doc('c').get()).data()!['subscriptionStatus'], 'active');
   });
 
   test('reject requires reason and publishes no owner personal data', () async {
@@ -261,6 +261,8 @@ void main() {
   });
   test('pending/suspended owners cannot review or issue invoices', () async {
     await owner('a');
+    await TenantStore(db, () => 'sa')
+        .reviewGenerator('a', GeneratorApproval.pending);
     await expectLater(
         TenantStore(db, () => 'a').requireOwner(), throwsStateError);
     await approve('a');

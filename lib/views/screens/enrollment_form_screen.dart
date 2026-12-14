@@ -88,7 +88,7 @@ class _EnrollmentFormScreenState extends ConsumerState<EnrollmentFormScreen> {
     final owner = ref.watch(enrollmentRoleProvider) == UserRole.admin;
     return PortalPage(
         title: owner ? 'تسجيل المولد' : 'اختيار المولد',
-        subtitle: 'إكمال طلب التسجيل',
+        subtitle: 'بيانات التسجيل',
         reserveNavigation: false,
         children: [
           PortalLabelValue(
@@ -181,7 +181,7 @@ class _EnrollmentFormScreenState extends ConsumerState<EnrollmentFormScreen> {
           const SizedBox(height: PortalTokens.xl),
           if (error != null) PortalErrorState(error!),
           PortalActionButton(
-              label: 'تقديم الطلب', busy: busy, onPressed: () => submit(owner)),
+              label: 'إكمال التسجيل', busy: busy, onPressed: () => submit(owner)),
           TextButton(
               onPressed: busy
                   ? null
