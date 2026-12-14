@@ -258,3 +258,16 @@ test('verified owner activates their generator atomically and consumer joins imm
  await assertSucceeds(resume.commit());
  await assertSucceeds(setDoc(doc(db('late'), 'users', 'late'), profile('user', id, 'approved', 'late')));
 });
+
+test('daily schedule is readable by the tenant and writable only by its owner', async () => {
+ const own = doc(db('oa'), 'generators', 'a');
+ await assertSucceeds(updateDoc(own, {operatingHours: 3}));
+ assert.equal((await assertSucceeds(getDoc(doc(db('ca'), 'generators', 'a')))).data().operatingHours, 3);
+ await assertFails(updateDoc(doc(db('ca'), 'generators', 'a'), {operatingHours: 5}));
+ await assertFails(updateDoc(doc(db('ob'), 'generators', 'a'), {operatingHours: 5}));
+ await assertFails(getDoc(doc(db('cb'), 'generators', 'a')));
+ for (const operatingHours of [32768, -1, 1.5, '3']) {
+  await assertFails(updateDoc(own, {operatingHours}));
+ }
+ await assertSucceeds(updateDoc(own, {operatingHours: 0}));
+});

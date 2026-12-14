@@ -1,3 +1,4 @@
+import '../../widgets/generator_schedule_panel.dart';
 import '../../widgets/profile_edit_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,24 +19,9 @@ class HomeTab extends ConsumerWidget {
     final uid = profile?.uid ?? '';
     final theme = Theme.of(context);
 
-    final genAsync = ref.watch(generatorProvider);
-    final unitName = genAsync.valueOrNull?.unitName ?? 'وحدة';
-    final isOn = genAsync.when(
-        data: (g) => g.isOn, loading: () => true, error: (_, __) => false);
-    final lastChanged = genAsync.when(
-        data: (g) => g.lastChanged,
-        loading: () => null,
-        error: (_, __) => null);
-    final currentPrice = genAsync.when(
-        data: (g) => g.pricePerKwh, loading: () => 2.0, error: (_, __) => 2.0);
-    final scheduledOnAt = genAsync.when(
-        data: (g) => g.scheduledOnAt,
-        loading: () => null,
-        error: (_, __) => null);
-    final scheduledOffAt = genAsync.when(
-        data: (g) => g.scheduledOffAt,
-        loading: () => null,
-        error: (_, __) => null);
+    final generator = settledValue<GeneratorState?>(ref.watch(generatorProvider), null);
+    final unitName = generator?.unitName ?? 'وحدة';
+    final currentPrice = generator?.pricePerKwh ?? 2.0;
 
     final billsAsync = ref.watch(billsProvider(uid));
     final alertsAsync = ref.watch(alertsProvider(uid));
@@ -109,11 +95,7 @@ class HomeTab extends ConsumerWidget {
                       PortalTokens.navClearance +
                           MediaQuery.paddingOf(context).bottom),
                   children: [
-                _GeneratorStatusCard(
-                    isOn: isOn,
-                    lastChanged: lastChanged,
-                    scheduledOnAt: scheduledOnAt,
-                    scheduledOffAt: scheduledOffAt),
+                GeneratorSchedulePanel(schedule: generator?.schedule),
                 const ContactCompletionPrompt(),
                 PortalSection('الاستهلاك الشهري ($currentMonth)'),
                 PortalMetricPair(
@@ -173,52 +155,6 @@ String _greeting() {
   if (h >= 12 && h < 17) return 'مساء النور';
   if (h >= 17 && h < 21) return 'مساء الخير';
   return 'تصبح على خير';
-}
-
-class _GeneratorStatusCard extends StatelessWidget {
-  final bool isOn;
-  final DateTime? lastChanged;
-  final DateTime? scheduledOnAt;
-  final DateTime? scheduledOffAt;
-  const _GeneratorStatusCard({
-    required this.isOn,
-    this.lastChanged,
-    this.scheduledOnAt,
-    this.scheduledOffAt,
-  });
-
-  String _runningFor() {
-    if (!isOn) return '';
-    if (lastChanged == null) return 'يعمل الآن';
-    final diff = DateTime.now().difference(lastChanged!);
-    if (diff.inDays > 1) return 'يعمل منذ ${diff.inDays} أيام';
-    if (diff.inDays == 1) return 'يعمل منذ يوم واحد';
-    if (diff.inHours > 1) return 'يعمل منذ ${diff.inHours} ساعات';
-    if (diff.inHours == 1) return 'يعمل منذ ساعة واحدة';
-    if (diff.inMinutes > 1) return 'يعمل منذ ${diff.inMinutes} دقائق';
-    if (diff.inMinutes == 1) return 'يعمل منذ دقيقة';
-    return 'يعمل الآن';
-  }
-
-  String _formatTime(DateTime dateTime) {
-    final hour = dateTime.hour.toString().padLeft(2, '0');
-    final minute = dateTime.minute.toString().padLeft(2, '0');
-    return '$hour:$minute';
-  }
-
-  @override
-  Widget build(BuildContext context) => PortalGeneratorPanel(
-        isOn: isOn,
-        detail: isOn ? _runningFor() : 'المولد متوقف',
-        scheduledOnValue: scheduledOnAt != null || scheduledOffAt != null
-            ? (scheduledOnAt != null ? _formatTime(scheduledOnAt!) : 'غير محدد')
-            : null,
-        scheduledOffValue: scheduledOnAt != null || scheduledOffAt != null
-            ? (scheduledOffAt != null
-                ? _formatTime(scheduledOffAt!)
-                : 'غير محدد')
-            : null,
-      );
 }
 
 class _AlertItem extends StatelessWidget {

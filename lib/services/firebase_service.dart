@@ -1,3 +1,4 @@
+import '../models/generator_schedule.dart';
 import 'contact_fields.dart';
 import '../features/finance/ledger.dart';
 import '../features/billing_settings/models.dart';
@@ -65,11 +66,17 @@ class FirebaseService {
   }
 
   // Compatibility UI entry point; the canonical price is integer agorot.
-  Future<void> updatePricePerKwh(double pricePerKwh) async {
+  Future<void> updatePricePerKwh(double pricePerKwh,
+      {GeneratorSchedule? schedule}) async {
     final actor = await _store.requireOwner();
     if (actor.superAdmin) {
       throw StateError('إعدادات صاحب المولد فقط');
     }
+    if (schedule != null &&
+        GeneratorSchedule.fromStorage(schedule.operatingHours) == null) {
+      throw const FormatException('جدول التشغيل غير صالح');
+    }
+    final generatorRef = schedule == null ? null : await _generatorRef();
     final price = parseFixed(pricePerKwh.toString(), 2);
     final ref = _db.collection('billingSettings').doc(actor.generatorId);
     await _db.runTransaction((tx) async {
@@ -85,6 +92,18 @@ class FirebaseService {
         'updatedBy': actor.uid,
         'updatedAt': FieldValue.serverTimestamp()
       });
+      if (generatorRef != null && schedule != null) {
+        tx.update(generatorRef, {'operatingHours': schedule.operatingHours});
+      }
+    });
+  }
+
+  Future<void> updateOperatingSchedule(GeneratorSchedule schedule) async {
+    if (GeneratorSchedule.fromStorage(schedule.operatingHours) == null) {
+      throw const FormatException('جدول التشغيل غير صالح');
+    }
+    await (await _generatorRef()).update({
+      'operatingHours': schedule.operatingHours,
     });
   }
 

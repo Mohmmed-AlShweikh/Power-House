@@ -1,3 +1,4 @@
+import '../models/generator_schedule.dart';
 import '../features/billing_settings/models.dart';
 import '../features/billing_settings/providers.dart';
 import '../services/firestore_reads.dart';
@@ -23,6 +24,7 @@ class GeneratorState {
   final DateTime? lastChanged;
   final DateTime? lastOnAt;
   final DateTime? lastOffAt;
+  final GeneratorSchedule? schedule;
   final DateTime? scheduledOnAt;
   final DateTime? scheduledOffAt;
   final double pricePerKwh;
@@ -36,6 +38,7 @@ class GeneratorState {
     this.lastChanged,
     this.lastOnAt,
     this.lastOffAt,
+    this.schedule,
     this.scheduledOnAt,
     this.scheduledOffAt,
     this.pricePerKwh = 2.0,
@@ -62,6 +65,7 @@ final generatorProvider = StreamProvider<GeneratorState>((ref) {
       lastChanged: parseTimestamp(d['lastChanged']),
       lastOnAt: parseTimestamp(d['lastOnAt']),
       lastOffAt: parseTimestamp(d['lastOffAt']),
+      schedule: GeneratorSchedule.fromStorage(d['operatingHours']),
       scheduledOnAt: parseTimestamp(d['scheduledOnAt']),
       scheduledOffAt: parseTimestamp(d['scheduledOffAt']),
       // Legacy display API only: all new billing arithmetic uses integer agorot.
