@@ -37,13 +37,21 @@ class DistributionRepository {
             return 0;
           }
           final uid = b['userId'] as String;
+          final balance = uid.isEmpty
+              ? null
+              : (await tx.get(store.db.collection('accountBalances').doc(sid)))
+                  .data();
+          final total = balance == null
+              ? (b['amountAgorot'] as int) - (b['paidAgorot'] as int)
+              : (balance['billedAgorot'] as int) -
+                  (balance['collectedAgorot'] as int);
           tx.update(ref, {'published': true, 'publicationRecipient': uid});
           if (uid.isNotEmpty) {
             tx.set(store.db.collection('alerts').doc('cycle_${ref.id}'), {
               'generatorId': a.generatorId,
               'userId': uid,
               'title': 'فاتورة جولة جديدة',
-              'body': 'تم إصدار فاتورة قراءة جديدة. راجع كشف حساب الجولات.',
+              'body': cycleBillAlertBody(b, total),
               'type': 'newBill',
               'read': false,
               'createdAt': DateTime.now().millisecondsSinceEpoch

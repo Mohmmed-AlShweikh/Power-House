@@ -17,60 +17,82 @@ class DistributionScreen extends ConsumerStatefulWidget {
 class _DistributionScreenState extends ConsumerState<DistributionScreen> {
   bool busy = false;
   String? result;
+  Future<void> send(String rid, {required bool close}) async {
+    if (!await featureConfirm(context, 'إرسال جميع فواتير الجولة؟') ||
+        !mounted ||
+        busy) {
+      return;
+    }
+    setState(() => busy = true);
+    try {
+      await featureAction(context, () async {
+        if (close) await ref.read(roundsRepositoryProvider).closeRound(rid);
+        final published =
+            await ref.read(distributionRepositoryProvider).publish(rid);
+        if (mounted) {
+          setState(() => result =
+              'نُشرت: ${published.sent} • تنبيهات داخلية: ${published.notified} • منشورة مسبقاً: ${published.skipped} • تعذرت: ${published.failed}');
+        }
+      });
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final ready = ref.watch(readyToSendRoundProvider);
+    return Scaffold(
       appBar: AppBar(title: const Text('إرسال الفواتير')),
       body: ListView(padding: PortalTokens.pagePadding, children: [
         const Text(
-            'النشر ينشئ تنبيهات داخل التطبيق للحسابات المرتبطة. لا يضمن وصول تنبيه فوري والتطبيق مغلق. الإرسال الآلي لواتساب أو SMS يحتاج بنية خارجية، وليس ضمن التطبيق.'),
+            'تظهر الفاتورة والتنبيه داخل التطبيق لكل مشترك مرتبط بحساب.'),
         if (result != null) PortalPanel(child: Text(result!)),
         FeatureData(
-            value: ref.watch(billingRoundsProvider),
-            retry: () => ref.invalidate(billingRoundsProvider),
-            builder: (s) {
-              final rows = s.docs.where((d) => d.data()['status'] == 'closed');
-              return rows.isEmpty
-                  ? const PortalEmptyState('أغلق جولة قراءة أولاً')
-                  : Column(children: [
-                      for (final d in rows)
-                        PortalPanel(
-                            child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                              Text(
-                                  'جولة ${DateTime.fromMillisecondsSinceEpoch(d.data()['date'], isUtc: true).toIso8601String().substring(0, 10)}',
-                                  style:
-                                      Theme.of(context).textTheme.titleLarge),
-                              PortalActionButton(
-                                  label: 'إرسال الفواتير لجميع المشتركين',
-                                  busy: busy,
-                                  onPressed: () async {
-                                    if (!await featureConfirm(context,
-                                            'نشر جميع فواتير الجولة؟') ||
-                                        !context.mounted) {
-                                      return;
-                                    }
-                                    setState(() => busy = true);
-                                    await featureAction(context, () async {
-                                      final r = await ref
-                                          .read(distributionRepositoryProvider)
-                                          .publish(d.id);
-                                      if (mounted) {
-                                        setState(() => result =
-                                            'نُشرت: ${r.sent} • تنبيهات داخلية: ${r.notified} • متجاوزة: ${r.skipped} • تعذرت: ${r.failed}. يمكن إعادة المحاولة دون تكرار.');
-                                      }
-                                    });
-                                    if (mounted) setState(() => busy = false);
-                                  }),
+          value: ref.watch(billingRoundsProvider),
+          retry: () => ref.invalidate(billingRoundsProvider),
+          builder: (snapshot) {
+            final rows = snapshot.docs.where((doc) =>
+                doc.id == ready ||
+                ['closing', 'closed'].contains(doc.data()['status']));
+            return rows.isEmpty
+                ? const PortalEmptyState('بانتظار اكتمال مزامنة قراءات الجولة')
+                : Column(children: [
+                    for (final doc in rows)
+                      PortalPanel(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              'جولة ${DateTime.fromMillisecondsSinceEpoch(doc.data()['date'], isUtc: true).toIso8601String().substring(0, 10)}',
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                            if (doc.id == ready)
+                              const Text('اكتملت قراءة العدادات ومزامنتها'),
+                            PortalActionButton(
+                              label: doc.data()['status'] == 'closing'
+                                  ? 'استئناف إصدار وإرسال الفواتير'
+                                  : 'إرسال الفواتير لجميع المشتركين',
+                              busy: busy,
+                              onPressed: () => send(doc.id,
+                                  close: doc.data()['status'] != 'closed'),
+                            ),
+                            if (doc.data()['status'] == 'closed')
                               TextButton(
-                                  onPressed: () =>
-                                      context.push('/bill-sharing/${d.id}'),
-                                  child: const Text(
-                                      'قائمة واتساب / المشاركة اليدوية'))
-                            ]))
-                    ]);
-            })
-      ]));
+                                onPressed: () =>
+                                    context.push('/bill-sharing/${doc.id}'),
+                                child: const Text(
+                                    'قائمة واتساب / المشاركة اليدوية'),
+                              ),
+                          ],
+                        ),
+                      ),
+                  ]);
+          },
+        ),
+      ]),
+    );
+  }
 }
 
 class BillSharingScreen extends ConsumerWidget {

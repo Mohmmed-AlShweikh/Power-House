@@ -53,7 +53,7 @@ class _ConsumerShellState extends ConsumerState<ConsumerShell> {
         _seenAlertIds.add(docId);
 
         final data = change.doc.data() as Map<String, dynamic>?;
-        if (data == null) continue;
+        if (data == null || docId.startsWith('cycle_')) continue;
 
         final createdAt = DateTime.fromMillisecondsSinceEpoch(
           (data['createdAt'] as int?) ?? 0,

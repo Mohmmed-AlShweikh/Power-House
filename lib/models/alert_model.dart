@@ -5,6 +5,7 @@ enum AlertType {
   generatorOff,
   lowFuel,
   newBill,
+  roundReadingsComplete,
   receiptApproved,
   receiptRejected,
   newSubscriber,
@@ -56,6 +57,8 @@ class AppAlert {
         return AlertType.generatorOff;
       case 'lowFuel':
         return AlertType.lowFuel;
+      case 'roundReadingsComplete':
+        return AlertType.roundReadingsComplete;
       case 'newBill':
         return AlertType.newBill;
       case 'receiptApproved':

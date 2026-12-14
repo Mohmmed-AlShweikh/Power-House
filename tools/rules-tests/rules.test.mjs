@@ -173,3 +173,55 @@ test('own plain contacts editable for consumers owners readers without credentia
 test('owner and consumer enrollment require mobile; legacy missing contact remains editable',async()=>{const f=db('new');await assertFails(setDoc(doc(f,'users','new'),{...profile('user','a','pending','new'),phone:'',subscriptionStatus:'inactive'}));await assertFails(setDoc(doc(f,'users','new'),{...profile('user','a','pending','new'),phone:'123',subscriptionStatus:'inactive'}));await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'users','ca'),{phone:''}));await assertSucceeds(updateDoc(doc(db('ca'),'users','ca'),{address:'بلا إغلاق الحساب'}));});
 test('legacy international mobile does not block an owner approving the subscriber',async()=>{await env.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'users','pending'),{phone:'+970591234567'}));await assertSucceeds(updateDoc(doc(db('oa'),'users','pending'),{status:'approved',subscriptionStatus:'active'}));});
 test('preparation can read missing assignment then create it; cancel only preparing atomically',async()=>{const f=db('oa');await assertSucceeds(getDoc(doc(f,'meterAssignments','resume_ca')));const round={generatorId:'a',status:'preparing',date:1,cycleDays:10,settings:{},subscriberIds:['ca'],createdBy:'oa'};await setDoc(doc(f,'billingRounds','resume'),round);await setDoc(doc(f,'readerRounds','a'),{generatorId:'a',roundId:'resume',status:'preparing',date:1,cycleDays:10});await assertSucceeds(setDoc(doc(f,'meterAssignments','resume_ca'),{generatorId:'a',readerUid:'oa',roundId:'resume',name:'اسم',address:'حي',number:'1',previousMilli:0,averageMilli:0}));await assertFails(getDoc(doc(db('ob'),'meterAssignments','resume_ca')));await assertFails(updateDoc(doc(f,'readerRounds','a'),{status:'cancelled'}));const b=writeBatch(f);b.update(doc(f,'billingRounds','resume'),{status:'cancelled'});b.update(doc(f,'readerRounds','a'),{status:'cancelled'});await assertSucceeds(b.commit());await assertFails(updateDoc(doc(db('ca'),'billingRounds','resume'),{status:'open'}));});
+
+test('bulk subscriber QR is stable and reader receives only the assigned total', async () => {
+  await seedCycle();
+  const owner = db('oa');
+  const reader = db('ra');
+  const subscriber = doc(owner, 'billingSubscribers', 'import-test');
+  const imported = {
+    generatorId: 'a', name: 'مشترك', phone: '0591234567', address: '',
+    number: '001', previousMilli: 20000, averageMilli: 0,
+    recentDifferences: [], readerUid: 'ra', userId: '', active: true,
+    lastRoundId: '', linkPending: false,
+    qrCode: 'generator-portal:meter:v1:import-test'
+  };
+  await assertSucceeds(setDoc(subscriber, imported));
+  await assertFails(updateDoc(subscriber, {qrCode: 'different'}));
+  await assertFails(setDoc(doc(reader, 'billingSubscribers', 'import-test'), imported));
+  await assertFails(setDoc(doc(db('ob'), 'billingSubscribers', 'import-test'), imported));
+
+  const assignment = doc(owner, 'meterAssignments', 'round_ca');
+  await assertSucceeds(updateDoc(assignment, {outstandingAgorot: 10000}));
+  await assertFails(updateDoc(assignment, {outstandingAgorot: -1}));
+  await assertFails(updateDoc(assignment, {collectedAgorot: 20}));
+  assert.equal((await assertSucceeds(getDoc(
+    doc(reader, 'meterAssignments', 'round_ca')))).data().outstandingAgorot, 10000);
+  await assertFails(getDoc(doc(reader, 'accountBalances', 'ca')));
+  await assertFails(getDoc(doc(db('ob'), 'meterAssignments', 'round_ca')));
+  await assertFails(updateDoc(doc(reader, 'meterAssignments', 'round_ca'),
+    {outstandingAgorot: 0}));
+});
+
+test('owner can record one in-app completion for their round and other tenants cannot read it', async () => {
+  await seedReader();
+  const owner = db('oa');
+  const round = doc(owner, 'billingRounds', 'ready');
+  await setDoc(round, {
+    generatorId: 'a', status: 'open', date: Date.now(), cycleDays: 10,
+    settings: {}, subscriberIds: ['ca'], createdBy: 'oa'
+  });
+  const alert = {
+    generatorId: 'a', userId: 'oa', title: 'اكتملت قراءة العدادات',
+    body: 'تمت المزامنة', type: 'roundReadingsComplete',
+    read: false, createdAt: Date.now()
+  };
+  const batch = writeBatch(owner);
+  batch.update(round, {readyNotified: true});
+  batch.set(doc(owner, 'alerts', 'round_ready_ready'), alert);
+  await assertSucceeds(batch.commit());
+  await assertFails(updateDoc(round, {readyNotified: false}));
+  await assertSucceeds(getDoc(doc(owner, 'alerts', 'round_ready_ready')));
+  await assertFails(getDoc(doc(db('ra'), 'alerts', 'round_ready_ready')));
+  await assertFails(getDoc(doc(db('ob'), 'alerts', 'round_ready_ready')));
+});

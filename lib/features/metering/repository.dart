@@ -106,6 +106,18 @@ class MeteringRepository {
     });
   }
 
+  /// Firestore checks the live assignment when the queued write reaches the server.
+  Future<void> saveAssigned(MeterAssignment row, int current,
+      {required bool confirmed}) async {
+    if (store.currentUid() != row.readerUid ||
+        current < row.previousMilli ||
+        current > 1000000000 ||
+        (row.abnormal(current) && !confirmed)) {
+      throw StateError('بيانات القراءة أو تكليف القارئ غير صالح');
+    }
+    await _writeReading(row, row.readerUid, current, confirmed);
+  }
+
   /// A deterministic row id coalesces offline edits; metadata reports pending writes.
   Future<void> save(MeterAssignment row, int current,
       {bool confirmed = false}) async {
@@ -120,7 +132,12 @@ class MeteringRepository {
     if (a.generatorId != row.generatorId) {
       throw StateError('مولد مختلف');
     }
-    await store.db.collection('meterReadings').doc(row.id).set({
+    await _writeReading(row, a.uid, current, confirmed);
+  }
+
+  Future<void> _writeReading(
+    MeterAssignment row, String uid, int current, bool confirmed
+  ) => store.db.collection('meterReadings').doc(row.id).set({
       'generatorId': row.generatorId,
       'roundId': row.roundId,
       'subscriberId': row.id.substring(row.roundId.length + 1),
@@ -128,10 +145,9 @@ class MeteringRepository {
       'currentMilli': current,
       'previousMilli': row.previousMilli,
       'confirmedJump': confirmed,
-      'updatedBy': a.uid,
+      'updatedBy': uid,
       'updatedAt': FieldValue.serverTimestamp()
     });
-  }
 
   Future<int> parseAndSave(MeterAssignment row, String input,
       {bool confirmed = false}) async {

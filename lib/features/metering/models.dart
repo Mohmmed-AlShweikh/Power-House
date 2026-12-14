@@ -1,6 +1,23 @@
+String meterQrPayload(String subscriberId) =>
+    'generator-portal:meter:v1:$subscriberId';
+
+MeterAssignment? assignedMeterForQr(
+    Iterable<MeterAssignment> assignments, String code) {
+  for (final row in assignments) {
+    // Existing assignments combine the round ID and stable subscriber ID.
+    final prefix = '${row.roundId}_';
+    if (row.id.startsWith(prefix) &&
+        meterQrPayload(row.id.substring(prefix.length)) == code) {
+      return row;
+    }
+  }
+  return null;
+}
+
 class MeterAssignment {
   final String id, generatorId, readerUid, roundId, name, address, number;
   final int previousMilli, averageMilli;
+  final int? outstandingAgorot;
   const MeterAssignment(
       {required this.id,
       required this.generatorId,
@@ -10,7 +27,8 @@ class MeterAssignment {
       required this.address,
       required this.number,
       required this.previousMilli,
-      this.averageMilli = 0});
+      this.averageMilli = 0,
+      this.outstandingAgorot});
   factory MeterAssignment.fromMap(String id, Map<String, dynamic> d) =>
       MeterAssignment(
           id: id,
@@ -21,7 +39,8 @@ class MeterAssignment {
           address: d['address'],
           number: d['number'],
           previousMilli: d['previousMilli'],
-          averageMilli: d['averageMilli'] ?? 0);
+          averageMilli: d['averageMilli'] ?? 0,
+          outstandingAgorot: d['outstandingAgorot'] as int?);
   Map<String, dynamic> toMap() => {
         'generatorId': generatorId,
         'readerUid': readerUid,
@@ -30,7 +49,8 @@ class MeterAssignment {
         'address': address,
         'number': number,
         'previousMilli': previousMilli,
-        'averageMilli': averageMilli
+        'averageMilli': averageMilli,
+        if (outstandingAgorot != null) 'outstandingAgorot': outstandingAgorot
       };
   bool abnormal(int current) =>
       averageMilli > 0 && current - previousMilli > averageMilli * 3;
