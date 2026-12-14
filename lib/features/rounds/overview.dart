@@ -1,6 +1,11 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:printing/printing.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import '../../providers/auth_provider.dart';
 import '../../theme/portal_tokens.dart';
 import '../../views/widgets/portal_components.dart';
@@ -8,13 +13,54 @@ import '../../views/widgets/portal_keyboard.dart';
 import '../../views/widgets/portal_number.dart';
 import '../billing_settings/models.dart';
 import '../billing_shared/widgets.dart';
+import '../metering/models.dart';
 import '../metering/providers.dart';
 import 'providers.dart';
 import 'selectors.dart';
+import 'subscriber_files.dart';
+import 'subscriber_import_screen.dart';
 
 
-class RoundsOverview extends ConsumerWidget {
+class RoundsOverview extends ConsumerStatefulWidget {
   const RoundsOverview({super.key});
+
+  @override
+  ConsumerState<RoundsOverview> createState() => _RoundsOverviewState();
+}
+
+class _RoundsOverviewState extends ConsumerState<RoundsOverview> {
+  bool exportingLabels = false;
+
+  Future<void> exportLabels(List<MeterLabel> labels) async {
+    setState(() => exportingLabels = true);
+    try {
+      labels.sort((a, b) => a.name.compareTo(b.name));
+      final font = await rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf');
+      final bytes = await compute((List<MeterLabel> input) => buildMeterLabels(input, font), labels);
+      if (!mounted) return;
+      if (!kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS)) {
+        await FilePicker.platform.saveFile(
+          fileName: 'meter-labels.pdf',
+          type: FileType.custom,
+          allowedExtensions: ['pdf'],
+          bytes: bytes,
+        );
+      } else {
+        await Printing.sharePdf(bytes: bytes, filename: 'meter-labels.pdf');
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر حفظ ملف الملصقات. أعد المحاولة.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => exportingLabels = false);
+    }
+  }
+
   Future<void> add(BuildContext context, WidgetRef ref) async {
     final choice = await showPortalFormSheet<String>(
         context: context,
@@ -81,7 +127,7 @@ class RoundsOverview extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
+  Widget build(BuildContext context) => Scaffold(
       appBar: AppBar(title: const Text('جولات القراءة والفوترة'), actions: [
         IconButton(
             tooltip: 'كشف الحساب',
@@ -111,6 +157,25 @@ class RoundsOverview extends ConsumerWidget {
             onPressed: () => add(context, ref),
             icon: const Icon(Icons.person_add_outlined),
             label: const Text('إضافة')),
+        OutlinedButton.icon(
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => const SubscriberImportScreen(),
+          )),
+          icon: const Icon(Icons.upload_file),
+          label: const Text('استيراد مشتركين من Excel'),
+        ),
+        Consumer(builder: (context, ref, _) {
+          final docs = ref.watch(billingSubscribersProvider).valueOrNull?.docs;
+          return OutlinedButton.icon(
+            onPressed: docs == null || docs.isEmpty || exportingLabels
+                ? null
+                : () => exportLabels(docs.map((doc) => MeterLabel(
+                    doc.id, doc.data()['name'] as String,
+                    doc.data()['number'] as String)).toList()),
+            icon: const Icon(Icons.print_outlined),
+            label: Text(exportingLabels ? 'جارٍ تجهيز الملصقات…' : 'تصدير ملصقات العدادات PDF'),
+          );
+        }),
         const PortalSection('الجولات'),
         FeatureData(
             value: ref.watch(billingRoundsProvider),
@@ -231,6 +296,32 @@ class SubscriberOverviewCard extends ConsumerWidget {
   const SubscriberOverviewCard(
       {super.key, required this.id, required this.data});
   Future<void> act(BuildContext context, WidgetRef ref, String action) async {
+    if (action == 'qr') {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('رمز QR للعداد'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('${data['name']} • ${data['number']}'),
+              QrImageView(
+                data: meterQrPayload(id),
+                size: 200,
+                backgroundColor: Colors.white,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
     if (action == 'link') {
       final u = await chooseConsumer(context);
       if (u != null && context.mounted) {
@@ -301,6 +392,14 @@ class SubscriberOverviewCard extends ConsumerWidget {
             tooltip: 'إجراءات المشترك',
             onSelected: (v) => act(context, ref, v),
             itemBuilder: (_) => [
+                  const PopupMenuItem(
+                    value: 'qr',
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.qr_code),
+                      title: Text('رمز QR للعداد'),
+                    ),
+                  ),
                   if (!linked)
                     const PopupMenuItem(
                         value: 'link',

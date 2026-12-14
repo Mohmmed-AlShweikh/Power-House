@@ -1,5 +1,7 @@
+import '../../../features/rounds/providers.dart';
 import 'package:generator_portal/views/widgets/portal_numeric_field.dart';
 import '../../widgets/profile_edit_sheet.dart';
+import '../../widgets/notification_bell.dart';
 import '../../../features/billing_settings/models.dart';
 import '../../../features/billing_settings/providers.dart';
 import '../../../services/firestore_reads.dart';
@@ -11,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../models/user_model.dart';
+import '../../../models/alert_model.dart';
 import '../../../models/bill_model.dart';
 import '../../../models/complaint_model.dart';
 import '../../../providers/auth_provider.dart';
@@ -53,6 +56,13 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
   @override
   void initState() {
     super.initState();
+    ref.listenManual(readyToSendRoundProvider, (previous, round) {
+      if (round == null || round == previous) return;
+      unawaited(ref.read(roundsRepositoryProvider).notifyRoundReady(round)
+          .catchError((Object error) {
+        debugPrint('Unable to record completed round: ${error.runtimeType}');
+      }));
+    }, fireImmediately: true);
     WidgetsBinding.instance.addPostFrameCallback((_) => _startListening());
   }
 
@@ -75,7 +85,7 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
         if (_seenAlertIds.contains(docId)) continue;
         _seenAlertIds.add(docId);
         final data = change.doc.data() as Map<String, dynamic>?;
-        if (data == null) continue;
+        if (data == null || data['type'] == 'roundReadingsComplete') continue;
         final createdAt = DateTime.fromMillisecondsSinceEpoch(
             (data['createdAt'] as int?) ?? 0);
         if (createdAt.isBefore(_startTime)) continue;
@@ -187,11 +197,15 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
   @override
   Widget build(BuildContext context) {
     ref.listen(authProvider, (_, __) => _startListening());
+    final readyRound = ref.watch(readyToSendRoundProvider);
     final theme = Theme.of(context);
     return Theme(
         data: buildPortalTheme(theme.brightness),
         child: Builder(builder: (context) {
           final profile = ref.watch(authProvider).profile;
+          final showRoundAlerts = readyRound != null ||
+              (ref.watch(alertsProvider(profile?.uid ?? '')).valueOrNull
+                  ?.any((alert) => alert.type == AlertType.roundReadingsComplete) ?? false);
           return Scaffold(
               body: Stack(children: [
             Column(children: [
@@ -206,7 +220,17 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
                   ][_index],
                   subtitle: profile != null && profile.name.isNotEmpty
                       ? profile.name
-                      : 'مولد حي البيرة'),
+                      : 'مولد حي البيرة',
+                  actions: [if (showRoundAlerts) const NotificationBell()]),
+              if (readyRound != null)
+                ListTile(
+                  leading: const Icon(Icons.fact_check_outlined),
+                  title: const Text('اكتملت قراءة العدادات'),
+                  trailing: TextButton(
+                    onPressed: () => context.push('/distribution'),
+                    child: const Text('إرسال الفواتير'),
+                  ),
+                ),
               Expanded(
                   child: IndexedStack(
                       key: const ValueKey('admin-pages'),

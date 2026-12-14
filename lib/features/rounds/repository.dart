@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import '../../services/contact_fields.dart';
 import '../finance/ledger.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -25,7 +27,8 @@ class RoundsRepository {
       required String number,
       required int startingMilli,
       String userId = '',
-      String readerUid = ''}) async {
+      String readerUid = '',
+      bool bulkImport = false}) async {
     final a = await owner();
     if (name.trim().isEmpty ||
         name.length > 120 ||
@@ -37,8 +40,11 @@ class RoundsRepository {
         startingMilli > 1000000000) {
       throw const FormatException('بيانات المشترك غير صالحة');
     }
-    final id =
-        userId.isEmpty ? db.collection('billingSubscribers').doc().id : userId;
+    final id = bulkImport
+        ? 'import_${sha256.convert(utf8.encode(jsonEncode([a.generatorId, number])))}'
+        : userId.isEmpty
+            ? db.collection('billingSubscribers').doc().id
+            : userId;
     if (userId.isNotEmpty) {
       final u = await store.checkedDocument('users', userId);
       if (UserProfile.fromMap(userId, u.data()!).role != UserRole.consumer) {
@@ -58,6 +64,7 @@ class RoundsRepository {
         'phone': phone,
         'address': address,
         'number': number,
+        if (bulkImport) 'qrCode': meterQrPayload(id),
         'previousMilli': startingMilli,
         'averageMilli': 0,
         'recentDifferences': <int>[],
@@ -80,6 +87,18 @@ class RoundsRepository {
       });
     });
     return id;
+  }
+
+  Future<({Set<String> numbers, int activeCount})> subscriberImportState() async {
+    final actor = await owner();
+    final snapshot = await db
+        .collection('billingSubscribers')
+        .where('generatorId', isEqualTo: actor.generatorId)
+        .get(const GetOptions(source: Source.server));
+    return (
+      numbers: snapshot.docs.map((row) => (row.data()['number'] as String).trim()).toSet(),
+      activeCount: snapshot.docs.where((row) => row.data()['active'] == true).length,
+    );
   }
 
   Future<void> linkAccount(String sid, String uid) async {
@@ -216,6 +235,13 @@ class RoundsRepository {
         r.data()?['status'] != 'preparing') {
       throw StateError('جولة غير متاحة للتحضير');
     }
+    final balances = await db.collection('accountBalances')
+        .where('generatorId', isEqualTo: a.generatorId).get();
+    final outstanding = {
+      for (final balance in balances.docs)
+        balance.id: (balance.data()['billedAgorot'] as int) -
+            (balance.data()['collectedAgorot'] as int),
+    };
     for (final sid in List<String>.from(r.data()!['subscriberIds'])) {
       final s = (await doc('billingSubscribers', sid).get()).data()!;
       final ref = doc('meterAssignments', '${rid}_$sid');
@@ -228,6 +254,7 @@ class RoundsRepository {
               name: s['name'],
               address: s['address'],
               number: s['number'],
+              outstandingAgorot: outstanding[sid],
               previousMilli: s['previousMilli'],
               averageMilli: s['averageMilli'])
           .toMap());
@@ -334,6 +361,46 @@ class RoundsRepository {
     });
   }
 
+  Future<bool> _allReadingsSynced(TenantActor a, String rid, List<String> ids) async {
+    if (ids.isEmpty) return false;
+    final readings = await db.collection('meterReadings')
+        .where('generatorId', isEqualTo: a.generatorId)
+        .where('roundId', isEqualTo: rid)
+        .get(const GetOptions(source: Source.server));
+    final accepted = readings.docs
+        .where((doc) => !doc.metadata.hasPendingWrites)
+        .map((doc) => doc.id).toSet();
+    return ids.every((sid) => accepted.contains('${rid}_$sid'));
+  }
+
+  Future<void> notifyRoundReady(String rid) async {
+    final a = await owner();
+    final ref = doc('billingRounds', rid);
+    final round = (await ref.get()).data();
+    if (round?['generatorId'] != a.generatorId ||
+        round?['status'] != 'open' || round?['readyNotified'] == true ||
+        !await _allReadingsSynced(a, rid, List<String>.from(round!['subscriberIds']))) {
+      return;
+    }
+    await db.runTransaction((tx) async {
+      final data = (await tx.get(ref)).data();
+      if (data?['generatorId'] != a.generatorId ||
+          data?['status'] != 'open' || data?['readyNotified'] == true) {
+        return;
+      }
+      tx.update(ref, {'readyNotified': true});
+      tx.set(doc('alerts', 'round_ready_$rid'), {
+        'generatorId': a.generatorId,
+        'userId': a.uid,
+        'title': 'اكتملت قراءة العدادات',
+        'body': 'تمت مزامنة جميع القراءات. يمكنك الآن إرسال الفواتير من شاشة إرسال الفواتير.',
+        'type': 'roundReadingsComplete',
+        'read': false,
+        'createdAt': DateTime.now().millisecondsSinceEpoch,
+      });
+    });
+  }
+
   Future<void> closeRound(String rid) async {
     final a = await owner();
     final r = await doc('billingRounds', rid).get();
@@ -342,23 +409,40 @@ class RoundsRepository {
     }
     if (r.data()?['status'] == 'closed') return;
     final ids = List<String>.from(r.data()!['subscriberIds']);
-    // Check all readings BEFORE freezing the round. Missing rows remain editable.
-    for (final sid in ids) {
-      if (!(await doc('meterReadings', '${rid}_$sid').get()).exists) {
-        throw StateError('أكمل جميع القراءات قبل الإغلاق');
-      }
+    // Check acknowledged server readings before preventing any further writes.
+    if (!await _allReadingsSynced(a, rid, ids)) {
+      throw StateError('أكمل مزامنة جميع القراءات قبل الإغلاق');
     }
-    final batch = db.batch();
-    batch.update(r.reference, {'status': 'closing'});
-    batch.update(doc('readerRounds', a.generatorId), {'status': 'closing'});
-    await batch.commit();
+    final active = doc('readerRounds', a.generatorId);
+    final closing = await db.runTransaction((tx) async {
+      final round = (await tx.get(r.reference)).data();
+      final running = (await tx.get(active)).data();
+      if (round?['status'] == 'closed') return false;
+      if (round?['generatorId'] != a.generatorId ||
+          running?['roundId'] != rid ||
+          !['open', 'closing'].contains(round?['status'])) {
+        throw StateError('تغيرت حالة الجولة؛ أعد فتح الشاشة');
+      }
+      if (round?['status'] == 'open') {
+        tx.update(r.reference, {'status': 'closing'});
+        tx.update(active, {'status': 'closing'});
+      }
+      return true;
+    });
+    if (!closing) return;
     for (final sid in ids) {
       await _issue(a, rid, sid);
     }
-    final end = db.batch();
-    end.update(r.reference, {'status': 'closed'});
-    end.update(doc('readerRounds', a.generatorId), {'status': 'closed'});
-    await end.commit();
+    await db.runTransaction((tx) async {
+      final round = (await tx.get(r.reference)).data();
+      final running = (await tx.get(active)).data();
+      if (round?['status'] == 'closed') return;
+      if (round?['status'] != 'closing' || running?['roundId'] != rid) {
+        throw StateError('تغيرت حالة الجولة؛ أعد فتح الشاشة');
+      }
+      tx.update(r.reference, {'status': 'closed'});
+      tx.update(active, {'status': 'closed'});
+    });
   }
 
   Future<void> _issue(TenantActor a, String rid, String sid) async {

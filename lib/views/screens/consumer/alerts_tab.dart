@@ -167,7 +167,7 @@ class _AlertCard extends StatelessWidget {
         AlertType.generatorOn => PortalTone.working.colors(context).$1,
         AlertType.generatorOff => PortalTone.stopped.colors(context).$1,
         AlertType.lowFuel => PortalTone.warning.colors(context).$1,
-        AlertType.newBill => Theme.of(context).colorScheme.primary,
+        AlertType.newBill || AlertType.roundReadingsComplete => Theme.of(context).colorScheme.primary,
         AlertType.receiptApproved => PortalTone.success.colors(context).$1,
         AlertType.receiptRejected => PortalTone.danger.colors(context).$1,
         AlertType.newSubscriber => Theme.of(context).colorScheme.primary,
@@ -245,7 +245,7 @@ class _AlertCard extends StatelessWidget {
   IconData _iconFor(AlertType t) => switch (t) {
         AlertType.generatorOn || AlertType.generatorOff => Icons.power,
         AlertType.lowFuel => Icons.local_gas_station,
-        AlertType.newBill => Icons.receipt,
+        AlertType.newBill || AlertType.roundReadingsComplete => Icons.receipt,
         AlertType.receiptApproved => Icons.check_circle,
         AlertType.receiptRejected => Icons.cancel,
         AlertType.newSubscriber => Icons.person_add,

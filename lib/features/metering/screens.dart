@@ -3,6 +3,8 @@ import '../../views/widgets/profile_edit_sheet.dart';
 import '../../views/widgets/portal_keyboard.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../providers/auth_provider.dart';
 import '../../theme/portal_tokens.dart';
@@ -127,34 +129,226 @@ class ReaderJoinScreen extends ConsumerWidget {
           ])));
 }
 
-class MeterReaderScreen extends ConsumerWidget {
+class MeterReaderScreen extends ConsumerStatefulWidget {
   const MeterReaderScreen({super.key});
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
+  ConsumerState<MeterReaderScreen> createState() => _MeterReaderScreenState();
+}
+
+class _MeterReaderScreenState extends ConsumerState<MeterReaderScreen> {
+  String query = '';
+
+  void openReading(MeterAssignment row) {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (context) => Scaffold(
+        appBar: AppBar(title: const Text('تسجيل قراءة العداد')),
+        body: ListView(
+          padding: PortalTokens.pagePadding,
+          children: [
+            MeterEntry(key: ValueKey(row.id), row: row, standalone: true),
+          ],
+        ),
+      ),
+    ));
+  }
+
+  Future<void> scan() async {
+    final code = await Navigator.of(context).push(MaterialPageRoute<String>(
+      builder: (_) => const _MeterQrScanner(),
+    ));
+    if (!mounted || code == null) return;
+
+    final rows = ref.read(meterAssignmentsProvider).valueOrNull ?? [];
+    final row = assignedMeterForQr(rows, code);
+    if (row != null) {
+      openReading(row);
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      content: Text('الرمز لا يطابق عداداً مسنداً لك في الجولة الحالية'),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
       appBar: AppBar(title: const Text('قراءة العدادات'), actions: [
- IconButton(tooltip:'بياناتي',onPressed:()=>showPortalFormSheet(context:context,builder:(_)=>const ProfileEditSheet()),icon:const Icon(Icons.person_outline)),
+        IconButton(
+            tooltip: 'بياناتي',
+            onPressed: () => showPortalFormSheet(
+                context: context, builder: (_) => const ProfileEditSheet()),
+            icon: const Icon(Icons.person_outline)),
         IconButton(
             tooltip: 'تسجيل الخروج',
             onPressed: () => ref.read(authProvider.notifier).signOut(),
             icon: const Icon(Icons.logout))
       ]),
-      body: ListView(padding: PortalTokens.pagePadding, children: [
-        const ContactCompletionPrompt(),
-        FeatureData(
-            value: ref.watch(meterAssignmentsProvider),
-            retry: () => ref.invalidate(meterAssignmentsProvider),
-            builder: (rows) => rows.isEmpty
-                ? PortalEmptyState(ref.watch(readerOpenRoundProvider).valueOrNull?.data()?['status']=='preparing'?'الجولة قيد التحضير؛ ستظهر عداداتك عندما يفتحها صاحب المولد':ref.watch(readerOpenRoundProvider).valueOrNull?.data()?['status']=='open'?'جولة مفتوحة لكن لا توجد عدادات مسندة لك؛ تواصل مع صاحب المولد':'لا توجد جولة مفتوحة')
-                : Column(children: [
-                    for (final row in rows)
-                      MeterEntry(key: ValueKey(row.id), row: row)
-                  ]))
-      ]));
+      body: FeatureData(
+        value: ref.watch(meterAssignmentsProvider),
+        retry: () => ref.invalidate(meterAssignmentSnapshotProvider),
+        builder: (rows) {
+          final roundStatus =
+              ref.watch(readerOpenRoundProvider).valueOrNull?.data()?['status'];
+          final outbox = ref.watch(readingOutboxProvider);
+          final snapshot =
+              ref.watch(meterAssignmentSnapshotProvider).valueOrNull;
+          final term = query.trim().toLowerCase();
+          final matches = rows
+              .where((row) =>
+                  row.name.toLowerCase().contains(term) ||
+                  row.number.toLowerCase().contains(term))
+              .toList();
+          return Column(
+            children: [
+              Padding(
+                padding: PortalTokens.pagePadding,
+                child: Column(
+                  children: [
+                    const ContactCompletionPrompt(),
+                    if (outbox.pendingCount > 0)
+                      Text('قراءات بانتظار المزامنة: ${outbox.pendingCount}'),
+                    if (outbox.failedCount > 0)
+                      TextButton(
+                        onPressed: () {
+                          final failed = outbox.saved.values
+                              .where((e) => e.failed)
+                              .toList();
+                          showDialog<void>(
+                            context: context,
+                            builder: (dialogContext) => AlertDialog(
+                              title: const Text('القراءات التي تعذرت مزامنتها'),
+                              content: SizedBox(
+                                width: double.maxFinite,
+                                height: 300,
+                                child: ListView.builder(
+                                  itemCount: failed.length,
+                                  itemBuilder: (_, index) {
+                                    final entry = failed[index];
+                                    return ListTile(
+                                      title: Text(entry.name),
+                                      subtitle:
+                                          Text(formatFixed(entry.current, 3)),
+                                      onTap: rows
+                                              .any((row) => row.id == entry.id)
+                                          ? () {
+                                              Navigator.of(dialogContext).pop();
+                                              openReading(rows.firstWhere(
+                                                  (row) => row.id == entry.id));
+                                            }
+                                          : null,
+                                    );
+                                  },
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                        child: Text(
+                            'قراءات تعذرت مزامنتها: ${outbox.failedCount}'),
+                      ),
+                    if (rows.isNotEmpty) ...[
+                      Text(snapshot?.metadata.isFromCache == true
+                          ? 'عدادات محفوظة على الجهاز: ${rows.length}'
+                          : 'العدادات الجاهزة للقراءة: ${rows.length}'),
+                      TextField(
+                        onChanged: (value) => setState(() => query = value),
+                        decoration: const InputDecoration(
+                          prefixIcon: Icon(Icons.search),
+                          labelText: 'ابحث بالاسم أو رقم الاشتراك',
+                        ),
+                      ),
+                      if (!kIsWeb &&
+                          (defaultTargetPlatform == TargetPlatform.android ||
+                              defaultTargetPlatform == TargetPlatform.iOS))
+                        TextButton.icon(
+                          onPressed: scan,
+                          icon: const Icon(Icons.qr_code_scanner),
+                          label: const Text('مسح رمز العداد'),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+              Expanded(
+                child: rows.isEmpty || matches.isEmpty
+                    ? ListView(
+                        padding: PortalTokens.pagePadding,
+                        children: [
+                          PortalEmptyState(rows.isNotEmpty
+                              ? 'لا توجد عدادات تطابق البحث'
+                              : switch (roundStatus) {
+                                  'preparing' =>
+                                    'الجولة قيد التحضير؛ ستظهر عداداتك عند فتحها',
+                                  'open' =>
+                                    'جولة مفتوحة لكن لا توجد عدادات مسندة لك',
+                                  _ => 'لا توجد جولة مفتوحة',
+                                }),
+                        ],
+                      )
+                    : ListView.builder(
+                        padding: PortalTokens.pagePadding,
+                        itemCount: matches.length,
+                        itemBuilder: (context, index) {
+                          final row = matches[index];
+                          return ListTile(
+                            title: Text(row.name),
+                            subtitle: Text('${row.address} • ${row.number}'),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => openReading(row),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          );
+        },
+      ));
+}
+
+class _MeterQrScanner extends StatefulWidget {
+  const _MeterQrScanner();
+
+  @override
+  State<_MeterQrScanner> createState() => _MeterQrScannerState();
+}
+
+class _MeterQrScannerState extends State<_MeterQrScanner> {
+  final controller = MobileScannerController(formats: [BarcodeFormat.qrCode]);
+  bool detected = false;
+
+  @override
+  void dispose() {
+    unawaited(controller.dispose());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('مسح رمز العداد')),
+        body: MobileScanner(
+          controller: controller,
+          errorBuilder: (context, error, child) => const Center(
+            child:
+                Text('تعذر تشغيل الكاميرا. تحقق من الإذن أو ابحث عن العداد.'),
+          ),
+          onDetect: (capture) {
+            if (detected) return;
+            for (final barcode in capture.barcodes) {
+              final code = barcode.rawValue;
+              if (code == null || code.isEmpty) continue;
+              detected = true;
+              Navigator.of(context).pop(code);
+              return;
+            }
+          },
+        ),
+      );
 }
 
 class MeterEntry extends ConsumerStatefulWidget {
   final MeterAssignment row;
-  const MeterEntry({super.key, required this.row});
+  final bool standalone;
+  const MeterEntry({super.key, required this.row, this.standalone = false});
   @override
   ConsumerState<MeterEntry> createState() => _MeterEntryState();
 }
@@ -163,6 +357,16 @@ class _MeterEntryState extends ConsumerState<MeterEntry> {
   final input = TextEditingController();
   final saveFocus = FocusNode(skipTraversal: true);
   String? message;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.standalone) {
+      final queued = ref.read(readingOutboxProvider).saved[widget.row.id];
+      if (queued != null) input.text = formatFixed(queued.current, 3);
+    }
+  }
+
   @override
   void dispose() {
     input.dispose();
@@ -173,11 +377,23 @@ class _MeterEntryState extends ConsumerState<MeterEntry> {
   Future<void> save() async {
     try {
       final current = parseFixed(input.text, 3);
+      if (widget.standalone &&
+          (current < widget.row.previousMilli || current > 1000000000)) {
+        throw const FormatException('قراءة خارج النطاق');
+      }
       var confirmed = false;
       if (widget.row.abnormal(current)) {
         confirmed = await featureConfirm(
             context, 'قفزة أكبر من ثلاثة أضعاف المتوسط؛ تأكيد القراءة؟');
         if (!confirmed) return;
+      }
+      if (widget.standalone) {
+        if (!mounted) return;
+        await ref
+            .read(readingOutboxProvider)
+            .submit(widget.row, current, confirmed: confirmed);
+        if (mounted) FocusScope.of(context).unfocus();
+        return;
       }
       // Firestore persists this deterministic write offline. Do not block next entry.
       final pending = ref
@@ -194,9 +410,13 @@ class _MeterEntryState extends ConsumerState<MeterEntry> {
               : 'تعذر المزامنة؛ راجع القراءة والصلاحية ثم أعد الحفظ');
         }
       }));
-    } catch (_) {
+    } on FormatException {
       if (mounted) {
         setState(() => message = 'أدخل قراءة صحيحة لا تقل عن السابقة');
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => message = 'تعذر حفظ القراءة على الجهاز. أعد المحاولة.');
       }
     }
   }
@@ -205,6 +425,9 @@ class _MeterEntryState extends ConsumerState<MeterEntry> {
   Widget build(BuildContext context) {
     final row = widget.row;
     final saved = ref.watch(meterReadingProvider(row.id));
+    final queued = widget.standalone
+        ? ref.watch(readingOutboxProvider).saved[row.id]
+        : null;
     return Padding(
         padding: const EdgeInsets.only(bottom: PortalTokens.lg),
         child: PortalPanel(
@@ -216,6 +439,11 @@ class _MeterEntryState extends ConsumerState<MeterEntry> {
               PortalLabelValue(
                   label: 'القراءة السابقة',
                   value: formatFixed(row.previousMilli, 3)),
+              if (row.outstandingAgorot case final amount?)
+                PortalLabelValue(
+                  label: 'إجمالي المتبقي عند تجهيز الجولة',
+                  value: '₪${formatFixed(amount, 2)}',
+                ),
               PortalNumericField(
                   controller: input,
                   keyboardType:
@@ -227,17 +455,23 @@ class _MeterEntryState extends ConsumerState<MeterEntry> {
               if (saved.valueOrNull != null)
                 PortalNumber(
                     'المحفوظة: ${formatFixed(saved.valueOrNull!.currentMilli, 3)}'),
-              Text(saved.valueOrNull?.pending == true
-                  ? 'بانتظار المزامنة'
-                  : message ??
-                      (saved.valueOrNull != null
-                          ? 'تم الحفظ'
-                          : 'لم تُسجّل بعد')),
+              if (queued != null)
+                Text(
+                    '${queued.failed ? 'تعذر المزامنة' : 'بانتظار المزامنة'}: ${formatFixed(queued.current, 3)}')
+              else
+                Text(saved.valueOrNull?.pending == true
+                    ? 'بانتظار المزامنة'
+                    : message ??
+                        (saved.valueOrNull != null
+                            ? 'تم الحفظ'
+                            : 'لم تُسجّل بعد')),
               TextButton.icon(
                   focusNode: saveFocus,
                   onPressed: save,
                   icon: const Icon(Icons.save_outlined),
-                  label: const Text('حفظ والانتقال للتالي'))
+                  label: Text(!widget.standalone
+                      ? 'حفظ والانتقال للتالي'
+                      : 'حفظ القراءة'))
             ])));
   }
 }

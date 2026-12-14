@@ -162,7 +162,7 @@ class _SheetAlertCard extends StatelessWidget {
   IconData get _icon => switch (alert.type) {
         AlertType.generatorOn || AlertType.generatorOff => Icons.power,
         AlertType.lowFuel => Icons.local_gas_station,
-        AlertType.newBill => Icons.receipt,
+        AlertType.newBill || AlertType.roundReadingsComplete => Icons.receipt,
         AlertType.receiptApproved => Icons.check_circle,
         AlertType.receiptRejected => Icons.cancel,
         AlertType.newSubscriber => Icons.person_add,

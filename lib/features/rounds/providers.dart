@@ -1,9 +1,11 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/tenant_provider.dart';
 import '../../services/firestore_reads.dart';
 import '../../models/user_model.dart';
 import 'repository.dart';
+import '../metering/providers.dart';
 
 final roundsRepositoryProvider =
     Provider((ref) => RoundsRepository(ref.watch(tenantStoreProvider)));
@@ -23,12 +25,39 @@ final roundAssignmentsProvider = StreamProvider.family((ref, String rid) => ref
     .where('generatorId', isEqualTo: ref.watch(tenantIdProvider))
     .where('roundId', isEqualTo: rid)
     .autoSnapshots(ref));
-final roundReadingsProvider = StreamProvider.family((ref, String rid) => ref
-    .watch(firestoreProvider)
-    .collection('meterReadings')
-    .where('generatorId', isEqualTo: ref.watch(tenantIdProvider))
-    .where('roundId', isEqualTo: rid)
-    .autoSnapshots(ref));
+final roundReadingsProvider = StreamProvider.family((ref, String rid) {
+  final query = ref
+      .watch(firestoreProvider)
+      .collection('meterReadings')
+      .where('generatorId', isEqualTo: ref.watch(tenantIdProvider))
+      .where('roundId', isEqualTo: rid);
+  if (!firestoreReady(ref, operational: true)) {
+    return const Stream<QuerySnapshot<Map<String, dynamic>>>.empty();
+  }
+  return retryFirestore(() => query.snapshots(includeMetadataChanges: true));
+});
+
+final readyToSendRoundProvider = Provider<String?>((ref) {
+  if (ref.watch(authProvider).profile?.role != UserRole.admin) return null;
+  final active = ref.watch(readerOpenRoundProvider).valueOrNull?.data();
+  if (active?['status'] != 'open') return null;
+  final rid = active!['roundId'] as String;
+  final rounds = ref.watch(billingRoundsProvider).valueOrNull;
+  final round = rounds?.docs.where((doc) => doc.id == rid).firstOrNull?.data();
+  final readings = ref.watch(roundReadingsProvider(rid)).valueOrNull;
+  if (round?['status'] != 'open' ||
+      readings == null ||
+      readings.metadata.isFromCache ||
+      readings.metadata.hasPendingWrites) {
+    return null;
+  }
+  final ids = List<String>.from(round!['subscriberIds']);
+  final received = readings.docs.map((doc) => doc.id).toSet();
+  return ids.isNotEmpty && ids.every((sid) => received.contains('${rid}_$sid'))
+      ? rid
+      : null;
+});
+
 final cycleBillsProvider = StreamProvider((ref) {
   var q = ref
       .watch(firestoreProvider)
