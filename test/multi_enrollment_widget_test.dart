@@ -107,7 +107,7 @@ void main() {
       await tester.enterText(find.byType(TextField).first, 'مولد الحي');
       await tester.enterText(find.widgetWithText(TextField,'هاتف التواصل (مطلوب)'), '٠٥٩١٢٣٤٥٦٧');
       await tester.enterText(find.byType(TextField).last, 'الرمال');
-      await tapText(tester, 'تقديم الطلب');
+      await tapText(tester, 'إكمال التسجيل');
       expect(auth.submittedName, 'مولد الحي');
       expect(auth.submittedSector, 'الرمال');
     });
@@ -135,7 +135,7 @@ void main() {
       expect(find.text('مولد النور'), findsOneWidget);
       expect(find.text('مولد الأمل'), findsNothing);
       await tapText(tester, 'مولد النور');
-      await tapText(tester, 'تقديم الطلب');
+      await tapText(tester, 'إكمال التسجيل');
       expect(auth.submittedGenerator, 'a');
       expect(auth.submittedName, 'أحمد');
     });

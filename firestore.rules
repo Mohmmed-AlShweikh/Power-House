@@ -3,6 +3,7 @@ service cloud.firestore {
   match /databases/{database}/documents {
     function signed() { return request.auth != null && request.auth.token.get('email_verified', false) == true && !request.auth.token.email.matches('.*@(powershare[.]app|id[.]generatorportal[.]app)$'); }
     function userPath(uid) { return /databases/$(database)/documents/users/$(uid); }
+    function directoryPath(id) { return /databases/$(database)/documents/generatorDirectory/$(id); }
     function genPath(gid) { return /databases/$(database)/documents/generators/$(gid); }
     function me() { return get(userPath(request.auth.uid)).data; }
     function gid(data) { return data.get('generatorId', ''); }
@@ -44,7 +45,7 @@ service cloud.firestore {
         'subscriptionStatus', 'generatorId', 'ampereLimit', 'createdAt', 'idNumber', 'credentialVersion', 'email']) &&
         data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
         data.phone.matches('^05[69][0-9]{7}$') && validEpoch(data.createdAt) && data.ampereLimit is int && data.ampereLimit == 0 && validContact(data) &&
-        data.status == 'pending' && data.generatorId is string && data.generatorId.size() > 0;
+        data.status in ['pending', 'approved'] && data.generatorId is string && data.generatorId.size() > 0;
     }
     function validContact(data) {
       return data.get('name', '') is string && data.get('name', '').size() <= 120 &&
@@ -55,12 +56,15 @@ service cloud.firestore {
     function canEnroll(data, uid) {
       return signed() && request.auth.uid == uid && verifiedEmail(data) && validUser(data) && data.credentialVersion == 2 &&
         ((data.role == 'generator_owner' && data.generatorId != 'default' &&
-          data.subscriptionStatus == 'active' &&
+          data.subscriptionStatus == 'active' && !exists(genPath(data.generatorId)) &&
           getAfter(genPath(data.generatorId)).data.ownerUid == uid &&
-          getAfter(genPath(data.generatorId)).data.status == 'pending') ||
-         (data.role == 'user' && data.subscriptionStatus == 'inactive' && generatorAvailable(data.generatorId) &&
-          get(/databases/$(database)/documents/generatorDirectory/$(data.generatorId)).data.status == 'approved' &&
-          get(/databases/$(database)/documents/generatorDirectory/$(data.generatorId)).data.subscriptionStatus == 'active'));
+          getAfter(genPath(data.generatorId)).data.status == data.status) ||
+         (data.role == 'user' &&
+          ((data.status == 'approved' && data.subscriptionStatus == 'active') ||
+           (data.status == 'pending' && data.subscriptionStatus == 'inactive')) &&
+          generatorAvailable(data.generatorId) &&
+          get(directoryPath(data.generatorId)).data.status == 'approved' &&
+          get(directoryPath(data.generatorId)).data.subscriptionStatus == 'active'));
     }
     match /billShares/{id} {
       allow read: if cycleOwner(resource.data);
@@ -227,11 +231,15 @@ service cloud.firestore {
           request.resource.data.name.size() <= 120 &&
           request.resource.data.sector is string && request.resource.data.sector.size() > 0 &&
           request.resource.data.sector.size() <= 120 && validEpoch(request.resource.data.createdAt) &&
-          request.resource.data.ownerUid == request.auth.uid && request.resource.data.status == 'pending' &&
+          request.resource.data.ownerUid == request.auth.uid &&
+          request.resource.data.status in ['pending', 'approved'] &&
+          (request.resource.data.status == 'pending' ||
+            (!exists(directoryPath(id)) &&
+             matchesDirectory(getAfter(directoryPath(id)).data, request.resource.data))) &&
           request.resource.data.subscriptionStatus == 'active' && request.resource.data.rejectionReason == '' &&
           request.resource.data.isOn == false && request.resource.data.pricePerKwh == 2 &&
           getAfter(userPath(request.auth.uid)).data.role == 'generator_owner' &&
-          getAfter(userPath(request.auth.uid)).data.status == 'pending' &&
+          getAfter(userPath(request.auth.uid)).data.status == request.resource.data.status &&
           getAfter(userPath(request.auth.uid)).data.generatorId == id);
       allow update: if (superAdmin() && validGeneratorReview(request.resource.data)) || (owner() && gid(me()) == id && validGeneratorState(request.resource.data) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -249,15 +257,23 @@ service cloud.firestore {
         request.resource.data.roundingThresholdAgorot is int && request.resource.data.roundingThresholdAgorot >= 1 && request.resource.data.roundingThresholdAgorot <= 99 &&
         request.resource.data.unitName is string && request.resource.data.unitName.size() > 0 && request.resource.data.unitName.size() <= 24;
     }
+    function matchesDirectory(data, generator) {
+      return data.keys().hasAll(['name', 'sector', 'status', 'subscriptionStatus']) &&
+        data.keys().hasOnly(['name', 'sector', 'status', 'subscriptionStatus']) &&
+        data.name == generator.name && data.sector == generator.sector &&
+        data.status == generator.status && data.subscriptionStatus == generator.subscriptionStatus;
+    }
     match /generatorDirectory/{id} {
       allow read: if signed();
-      allow create, update: if superAdmin() &&
-        request.resource.data.keys().hasAll(['name', 'sector', 'status', 'subscriptionStatus']) &&
-        request.resource.data.keys().hasOnly(['name', 'sector', 'status', 'subscriptionStatus']) &&
-        request.resource.data.name == getAfter(genPath(id)).data.name &&
-        request.resource.data.sector == getAfter(genPath(id)).data.sector &&
-        request.resource.data.status == getAfter(genPath(id)).data.status &&
-        request.resource.data.subscriptionStatus == getAfter(genPath(id)).data.subscriptionStatus;
+      allow create: if matchesDirectory(request.resource.data, getAfter(genPath(id)).data) &&
+        (superAdmin() ||
+          (signed() && !exists(userPath(request.auth.uid)) && !exists(genPath(id)) &&
+           getAfter(genPath(id)).data.ownerUid == request.auth.uid && request.resource.data.status == 'approved' &&
+           getAfter(userPath(request.auth.uid)).data.generatorId == id &&
+           getAfter(userPath(request.auth.uid)).data.role == 'generator_owner' &&
+           getAfter(userPath(request.auth.uid)).data.status == 'approved'));
+      allow update: if superAdmin() &&
+        matchesDirectory(request.resource.data, getAfter(genPath(id)).data);
       allow delete: if superAdmin();
     }
     match /system/{id} {

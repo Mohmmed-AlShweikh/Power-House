@@ -120,23 +120,26 @@ class TenantStore {
       'phone': phone,
       'address': sector.trim(),
       'role': 'generator_owner',
-      'status': 'pending',
+      'status': 'approved',
       'subscriptionStatus': 'active',
       'generatorId': generatorId,
       'ampereLimit': 0,
       'createdAt': now
     });
-    batch.set(db.collection('generators').doc(generatorId), {
+    final generator = <String, dynamic>{
       'name': name.trim(),
       'sector': sector.trim(),
       'ownerUid': uid,
-      'status': 'pending',
+      'status': 'approved',
       'subscriptionStatus': 'active',
       'rejectionReason': '',
       'createdAt': now,
       'isOn': false,
       'pricePerKwh': 2.0
-    });
+    };
+    batch.set(db.collection('generators').doc(generatorId), generator);
+    batch.set(db.collection('generatorDirectory').doc(generatorId),
+        GeneratorAccount.fromMap(generatorId, generator).directory());
     await batch.commit();
   }
 
@@ -171,8 +174,8 @@ class TenantStore {
       'phone': phone,
       'role': 'user',
       'generatorId': generatorId,
-      'status': 'pending',
-      'subscriptionStatus': 'inactive',
+      'status': 'approved',
+      'subscriptionStatus': 'active',
       'ampereLimit': 0,
       'createdAt': DateTime.now().millisecondsSinceEpoch
     });

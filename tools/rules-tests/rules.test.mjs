@@ -225,3 +225,36 @@ test('owner can record one in-app completion for their round and other tenants c
   await assertFails(getDoc(doc(db('ra'), 'alerts', 'round_ready_ready')));
   await assertFails(getDoc(doc(db('ob'), 'alerts', 'round_ready_ready')));
 });
+
+test('verified owner activates their generator atomically and consumer joins immediately', async () => {
+ const f = db('freshOwner'), id = 'public-generator';
+ const u = profile('generator_owner', id, 'approved', 'freshOwner');
+ const g = generator('freshOwner');
+ const write = (client, includeDirectory, projection = directory(g)) => {
+  const batch = writeBatch(client);
+  batch.set(doc(client, 'users', 'freshOwner'), u);
+  batch.set(doc(client, 'generators', id), g);
+  if (includeDirectory) batch.set(doc(client, 'generatorDirectory', id), projection);
+  return batch.commit();
+ };
+ await assertFails(write(f, false));
+ await assertFails(write(db('freshOwner', false), true));
+ await assertFails(write(f, true, {...directory(g), ownerUid: 'freshOwner'}));
+ await assertSucceeds(write(f, true));
+ const c = db('freshConsumer');
+ await assertSucceeds(getDoc(doc(c, 'generatorDirectory', id)));
+ await assertSucceeds(setDoc(doc(c, 'users', 'freshConsumer'),
+     profile('user', id, 'approved', 'freshConsumer')));
+ const owner = db('sa'), pause = writeBatch(owner);
+ pause.update(doc(owner, 'generators', id), {subscriptionStatus: 'inactive'});
+ pause.update(doc(owner, 'generatorDirectory', id), {subscriptionStatus: 'inactive'});
+ await assertSucceeds(pause.commit());
+ await assertFails(updateDoc(doc(f, 'generators', id), {subscriptionStatus: 'active'}));
+ await assertFails(updateDoc(doc(f, 'generatorDirectory', id), {subscriptionStatus: 'active'}));
+ await assertFails(setDoc(doc(db('late'), 'users', 'late'), profile('user', id, 'approved', 'late')));
+ const resume = writeBatch(owner);
+ resume.update(doc(owner, 'generators', id), {subscriptionStatus: 'active'});
+ resume.update(doc(owner, 'generatorDirectory', id), {subscriptionStatus: 'active'});
+ await assertSucceeds(resume.commit());
+ await assertSucceeds(setDoc(doc(db('late'), 'users', 'late'), profile('user', id, 'approved', 'late')));
+});
