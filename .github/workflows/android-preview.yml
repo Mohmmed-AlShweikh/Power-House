@@ -1,0 +1,40 @@
+name: Publish Android preview
+
+on:
+  push:
+    branches: [build/android-preview-9f22322]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-preview-9f22322
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up Flutter
+        run: git clone --depth 1 --branch 3.41.9 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+      - name: Build debug APK
+        run: |
+          "$RUNNER_TEMP/flutter/bin/flutter" pub get
+          "$RUNNER_TEMP/flutter/bin/flutter" build apk --debug --no-pub
+          cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/Power-House-9f22322-debug.apk"
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create android-preview-9f22322 "$RUNNER_TEMP/Power-House-9f22322-debug.apk" \
+            --target 9f223220fd5263b3821b214958ed42d83afd4480 \
+            --title 'بوابة المولدات — APK للتجربة' \
+            --notes 'نسخة أندرويد للتجربة من main. نزّل ملف APK وثبّته على جهاز أندرويد.' \
+            --prerelease --latest=false
