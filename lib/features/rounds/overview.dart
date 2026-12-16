@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:printing/printing.dart';
+import 'package:pdf/pdf.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -10,8 +11,12 @@ import '../../views/widgets/portal_components.dart';
 import '../billing_settings/models.dart';
 import '../billing_shared/widgets.dart';
 import 'providers.dart';
+import 'label_file_writer_stub.dart'
+    if (dart.library.io) 'label_file_writer_io.dart';
 import 'subscriber_files.dart';
 import 'subscriber_import_screen.dart';
+
+enum _LabelExportAction { save, print, share }
 
 class RoundsOverview extends ConsumerStatefulWidget {
   const RoundsOverview({super.key});
@@ -24,8 +29,15 @@ class _RoundsOverviewState extends ConsumerState<RoundsOverview> {
   bool exportingLabels = false;
 
   Future<void> exportLabels(List<MeterLabel> labels) async {
+    if (exportingLabels) return;
     setState(() => exportingLabels = true);
-    var stage = 'إنشاء ملف PDF';
+    var stage = 'إنشاء ملف الملصقات';
+    const filename = 'meter-labels.pdf';
+
+    void report(String message) => ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+
     try {
       labels.sort((a, b) => a.name.compareTo(b.name));
       final font = await rootBundle.load(
@@ -36,32 +48,104 @@ class _RoundsOverviewState extends ConsumerState<RoundsOverview> {
         font: font,
       ));
       if (!mounted) return;
-      stage = 'فتح خيارات حفظ ومشاركة الملف';
-      final shared = await Printing.sharePdf(
-        bytes: bytes,
-        filename: 'meter-labels.pdf',
+
+      stage = 'فتح خيارات التصدير';
+      final action = await showModalBottomSheet<_LabelExportAction>(
+        context: context,
+        builder: (sheetContext) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.save_alt),
+                title: const Text('حفظ PDF'),
+                onTap: () =>
+                    Navigator.pop(sheetContext, _LabelExportAction.save),
+              ),
+              ListTile(
+                leading: const Icon(Icons.print_outlined),
+                title: const Text('طباعة الملصقات'),
+                onTap: () =>
+                    Navigator.pop(sheetContext, _LabelExportAction.print),
+              ),
+              if (!kIsWeb)
+                ListTile(
+                  leading: const Icon(Icons.share_outlined),
+                  title: const Text('مشاركة PDF'),
+                  onTap: () =>
+                      Navigator.pop(sheetContext, _LabelExportAction.share),
+                ),
+            ],
+          ),
+        ),
       );
-      if (!shared && mounted && !kIsWeb) {
-        stage = 'حفظ الملف في المجلد المختار';
-        await FilePicker.platform.saveFile(
-          fileName: 'meter-labels.pdf',
-          type: FileType.custom,
-          allowedExtensions: ['pdf'],
-          bytes: bytes,
-        );
+      if (!mounted || action == null) return;
+
+      switch (action) {
+        case _LabelExportAction.save:
+          stage = 'حفظ ملف الملصقات';
+          if (kIsWeb) {
+            final started = await Printing.sharePdf(
+              bytes: bytes,
+              filename: filename,
+            );
+            if (!mounted) return;
+            report(started ? 'بدأ تنزيل ملف الملصقات' : 'تعذر بدء تنزيل الملف');
+            break;
+          }
+
+          final pickerWritesBytes =
+              defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS;
+          final path = await FilePicker.platform.saveFile(
+            fileName: filename,
+            type: FileType.custom,
+            allowedExtensions: ['pdf'],
+            bytes: pickerWritesBytes ? bytes : null,
+          );
+          if (path != null && !pickerWritesBytes) {
+            await writeLabelFile(path, bytes);
+          }
+          if (!mounted) return;
+          report(
+            path == null ? 'أُلغي حفظ ملف الملصقات' : 'تم حفظ ملف الملصقات',
+          );
+          break;
+        case _LabelExportAction.print:
+          stage = 'طباعة الملصقات';
+          final printed = await Printing.layoutPdf(
+            name: filename,
+            format: PdfPageFormat.a4,
+            dynamicLayout: false,
+            onLayout: (_) async => bytes,
+          );
+          if (mounted) {
+            report(printed ? 'أُرسل ملف الملصقات للطباعة' : 'لم تكتمل الطباعة');
+          }
+          break;
+        case _LabelExportAction.share:
+          stage = 'فتح مشاركة ملف الملصقات';
+          final opened = await Printing.sharePdf(
+            bytes: bytes,
+            filename: filename,
+          );
+          if (mounted) {
+            report(
+              opened ? 'فُتحت خيارات المشاركة' : 'لم تفتح خيارات المشاركة',
+            );
+          }
+          break;
       }
     } catch (error) {
       if (!mounted) return;
       final detail = error is PlatformException
           ? error.code == 'permission-denied'
                 ? 'الوصول إلى المجلد غير مسموح'
-                : error.code
-          : error is MissingPluginException
-          ? 'ميزة مشاركة الملفات غير متوفرة على الجهاز'
-          : error.runtimeType.toString();
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('تعذر $stage: $detail')));
+                : error.message ?? error.code
+          : error is MissingPluginException || error is UnsupportedError
+          ? 'هذه العملية غير متوفرة على الجهاز'
+          : error.toString();
+      report('تعذر $stage: $detail');
     } finally {
       if (mounted) setState(() => exportingLabels = false);
     }
@@ -168,7 +252,6 @@ class _RoundsOverviewState extends ConsumerState<RoundsOverview> {
                             (doc) => MeterLabel(
                               doc.id,
                               doc.data()['name'] as String,
-                              doc.data()['number'] as String,
                             ),
                           )
                           .toList(),

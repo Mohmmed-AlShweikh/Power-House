@@ -1,3 +1,5 @@
+import '../../../features/rounds/subscription_activation.dart';
+import 'subscription_activation_screen.dart';
 import '../../../services/firestore_reads.dart';
 import '../../../providers/tenant_provider.dart';
 import 'dart:async';
@@ -77,6 +79,16 @@ class _ConsumerShellState extends ConsumerState<ConsumerShell> {
   @override
   Widget build(BuildContext context) {
     ref.listen(authProvider, (_, __) => _startListening());
+    if (ref.watch(authProvider).profile?.requiresBillingActivation == true) {
+      final link = ref.watch(myBillingLinkProvider);
+      if (link.isLoading || link.hasError ||
+          link.valueOrNull?.data()?['generatorId'] != ref.watch(tenantIdProvider)) {
+        if (link.isLoading) {
+          return const Scaffold(body: Center(child: CircularProgressIndicator()));
+        }
+        return const SubscriptionActivationScreen();
+      }
+    }
     final tabs = [
       const HomeTab(),
       const UsageTab(),

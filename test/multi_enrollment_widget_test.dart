@@ -122,7 +122,7 @@ void main() {
       await boot(tester, const EnrollmentFormScreen(), brightness,
           auth: auth, directory: const AsyncData([a, b]));
       await tester.enterText(find.byType(TextField).first, 'أحمد');
-      await tester.enterText(find.widgetWithText(TextField,'هاتف التواصل (مطلوب)'), '0591234567');
+      expect(find.widgetWithText(TextField, 'هاتف التواصل (اختياري)'), findsOneWidget);
       await tester.tap(find.byType(DropdownButtonFormField<String>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('الرمال').last);

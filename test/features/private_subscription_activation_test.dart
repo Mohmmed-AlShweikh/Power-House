@@ -1,0 +1,128 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:generator_portal/features/rounds/subscription_activation.dart';
+import 'package:generator_portal/features/rounds/subscription_number.dart';
+import 'package:generator_portal/services/tenant_store.dart';
+import 'package:generator_portal/views/screens/consumer/subscription_activation_screen.dart';
+import '../support/billing_fixture.dart';
+
+const code = 'KP7YMH9X2QT6VJ4S';
+const other = '5WDLX8GNR9TJQ422';
+void main() {
+  test(
+    'case-insensitive private numbers; public/demo numbers do not unlock an account',
+    () {
+      expect(privateSubscriptionNumber(code), isTrue);
+      expect(privateSubscriptionNumber('001'), isFalse);
+      expect(privateSubscriptionNumber('ABC-0123'), isFalse);
+      expect(privateSubscriptionNumber('A1A1A1A1A1A1A1A1'), isFalse);
+      expect(
+        subscriptionIndexKey('g', code),
+        subscriptionIndexKey('g', ' ${code.toLowerCase()} '),
+      );
+      expect(
+        subscriptionIndexKey('g', code),
+        isNot(subscriptionIndexKey('h', code)),
+      );
+      expect(readerSafeSubscriptionNumber(code), isEmpty);
+      expect(readerSafeSubscriptionNumber('001'), '001');
+    },
+  );
+
+  test(
+    'an early subscriber can retry, then bind the imported record exactly once',
+    () async {
+      final f = BillingFixture();
+      await f.seed();
+      await f.db.collection('users').doc('c2').set({
+        'role': 'user',
+        'status': 'approved',
+        'subscriptionStatus': 'active',
+        'generatorId': 'g',
+      });
+      final claim = SubscriptionActivationRepository(
+        TenantStore(f.db, () => 'c'),
+      );
+      expect(await claim.claim('001'), SubscriptionActivationResult.notPrivate);
+      expect(await claim.claim(code), SubscriptionActivationResult.waiting);
+      expect(
+        (await f.db.collection('billingLinks').doc('c').get()).exists,
+        isFalse,
+      );
+      final legacyDemo = await f.owner.addSubscriber(
+        name: 'تجربة',
+        phone: '',
+        address: '',
+        number: '001',
+        startingMilli: 0,
+        bulkImport: true,
+      );
+      expect(
+        (await f.owner.doc('billingSubscribers', legacyDemo).get())
+            .data()?['activationKey'],
+        isNull,
+      );
+      final sid = await f.owner.addSubscriber(
+        name: 'تجريبي',
+        phone: '',
+        address: '',
+        number: code,
+        startingMilli: 21000,
+        bulkImport: true,
+      );
+      final view = await f.owner.doc('readerSubscriberViews', sid).get();
+      expect(view.data()?['number'], isEmpty);
+      expect(
+        await claim.claim(code.toLowerCase()),
+        SubscriptionActivationResult.linked,
+      );
+      expect(await claim.claim(code), SubscriptionActivationResult.linked);
+      expect(
+        await SubscriptionActivationRepository(
+          TenantStore(f.db, () => 'c2'),
+        ).claim(code),
+        SubscriptionActivationResult.waiting,
+      );
+      final link = await f.owner.doc('billingLinks', 'c').get();
+      expect(link.data()?['subscriberId'], sid);
+      expect(
+        (await f.owner.doc('billingSubscribers', sid).get())
+            .data()?['previousMilli'],
+        21000,
+      );
+    },
+  );
+
+  testWidgets(
+    'single private number field and retry when record is not imported yet',
+    (t) async {
+      final f = BillingFixture();
+      await f.seed();
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [
+            subscriptionActivationRepositoryProvider.overrideWithValue(
+              SubscriptionActivationRepository(TenantStore(f.db, () => 'c')),
+            ),
+          ],
+          child: const MaterialApp(
+            locale: Locale('ar'),
+            supportedLocales: [Locale('ar')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: SubscriptionActivationScreen(),
+          ),
+        ),
+      );
+      expect(find.byType(TextField), findsOneWidget);
+      expect(find.text('رقم الاشتراك'), findsOneWidget);
+      await t.enterText(find.byType(TextField), other);
+      await t.tap(find.text('تفعيل الاشتراك').last);
+      await t.pumpAndSettle();
+      expect(find.text('اشتراكك بانتظار التفعيل'), findsOneWidget);
+      expect(find.text('إعادة المحاولة'), findsOneWidget);
+      expect(find.byType(TextField), findsOneWidget);
+    },
+  );
+}

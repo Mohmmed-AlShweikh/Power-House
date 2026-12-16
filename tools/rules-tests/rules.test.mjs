@@ -349,3 +349,55 @@ test('owner can correct an unlinked subscriber phone but not an already linked p
   await assertFails(updateDoc(doc(owner,'billingSubscribers','bound'),{phone:'0561234567'}));
   await assertSucceeds(updateDoc(doc(owner,'billingSubscribers','bound'),{name:'اسم محدث'}));
 });
+
+test('private subscription activation is atomic, one-time and tenant-scoped', async () => {
+  const key = 'c'.repeat(64), sid = 'import_private', ah = 'activate-a', bh = 'activate-b';
+  const ref = (f, c, id) => doc(f,c,id);
+  const account = {
+    generatorId:'a', name:'مشترك', phone:'', address:'', number:'KP7YMH9X2QT6VJ4S',
+    previousMilli:0, averageMilli:0, recentDifferences:[], readerUid:'oa',
+    userId:'', active:true, lastRoundId:'', linkPending:false, activationKey:key
+  };
+  await env.withSecurityRulesDisabled(async ctx => {
+    const f = ctx.firestore();
+    await setDoc(ref(f,'users',ah), {...profile('user','a','approved',ah), requiresBillingActivation:true});
+    await setDoc(ref(f,'users',bh), {...profile('user','a','approved',bh), requiresBillingActivation:true});
+    for(const [id, sub] of [['bill-existing',sid],['bill-other','unlinked-other']]) {
+      await setDoc(ref(f,'cycleBills',id), {generatorId:'a', subscriberId:sub, userId:'', roundId:'round', published:true, amountAgorot:1000, paidAgorot:0, paymentSequence:0, pendingPaymentId:''});
+    }
+    await setDoc(ref(f,'meterReadings','reading-existing'), {generatorId:'a', subscriberId:sid, currentMilli:3000});
+  });
+  const o=db('oa'), a=db(ah), b=db(bh), c=db('cb');
+  const register=writeBatch(o);
+  register.set(ref(o,'billingSubscribers',sid),account);
+  register.set(ref(o,'subscriptionActivation',key),{generatorId:'a',subscriberId:sid,claimedBy:''});
+  register.set(ref(o,'readerSubscriberViews',sid),{generatorId:'a',readerUid:'oa',name:'مشترك',number:'',previousMilli:0});
+  await assertSucceeds(register.commit());
+  await assertFails(getDocs(collection(a, 'subscriptionActivation')));
+  await assertFails(getDoc(ref(c,'subscriptionActivation',key)));
+  await assertFails(getDoc(ref(db(ah,false),'subscriptionActivation',key)));
+  await assertFails(getDoc(ref(a,'cycleBills','bill-existing')));
+  await assertFails(updateDoc(ref(a,'subscriptionActivation',key),{claimedBy:ah}));
+  await assertFails(setDoc(ref(a,'billingLinks',ah),{generatorId:'a',subscriberId:sid,activationKey:key}));
+  await assertFails(updateDoc(ref(a,'billingSubscribers',sid),{userId:ah}));
+  async function claim(f, uid, id) {
+    const tx=writeBatch(f);
+    tx.update(ref(f,'subscriptionActivation',key),{claimedBy:uid});
+    tx.update(ref(f,'billingSubscribers',id),{userId:uid});
+    tx.set(ref(f,'billingLinks',uid),{generatorId:'a',subscriberId:id,activationKey:key});
+    return tx.commit();
+  }
+  await assertFails(claim(a,ah,'unlinked-other'));
+  await assertSucceeds(claim(a,ah,sid));
+  await assertFails(claim(b,bh,sid));
+  await assertFails(getDoc(ref(b,'cycleBills','bill-existing')));
+  await assertFails(getDoc(ref(a,'cycleBills','bill-other')));
+  await assertSucceeds(getDoc(ref(a,'meterReadings','reading-existing')));
+  assert.equal((await assertSucceeds(getDocs(query(collection(a,'cycleBills'),
+    where('generatorId','==','a'),where('subscriberId','==',sid),where('published','==',true))))).size,1);
+  const p=writeBatch(a), bid='bill-existing';
+  p.update(ref(a,'cycleBills',bid),{pendingPaymentId:bid+'_1',paymentSequence:1});
+  p.set(ref(a,'cyclePayments',bid+'_1'),{generatorId:'a',billId:bid,subscriberId:sid,userId:ah,roundId:'round',amountAgorot:500,date:Date.now(),reference:'demo',method:'cash',status:'pending',sequence:1,submittedAt:serverTimestamp()});
+  await assertSucceeds(p.commit());
+  await assertFails(getDoc(ref(b,'cyclePayments',bid+'_1')));
+});

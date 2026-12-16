@@ -37,7 +37,7 @@ class _EnrollmentFormScreenState extends ConsumerState<EnrollmentFormScreen> {
   }
 
   Future<void> submit(bool owner) async {
-    final issue=contactError(contactPhone.text,nationalId.text,requiredPhone:true);
+    final issue=contactError(contactPhone.text,nationalId.text,requiredPhone:owner);
     if(issue!=null){setState(()=>error=issue);return;}
 
     if (name.text.trim().isEmpty ||
@@ -98,7 +98,7 @@ class _EnrollmentFormScreenState extends ConsumerState<EnrollmentFormScreen> {
               label: owner ? 'اسم المولد' : 'الاسم الكامل', controller: name),
           const SizedBox(height: PortalTokens.lg),
           PortalInput(
-              label: 'هاتف التواصل (مطلوب)',
+              label: owner ? 'هاتف التواصل (مطلوب)' : 'هاتف التواصل (اختياري)',
               controller: contactPhone,
               keyboardType: TextInputType.phone),
           const SizedBox(height: PortalTokens.lg),

@@ -4,10 +4,22 @@
       "collectionGroup": "meterReadings",
       "queryScope": "COLLECTION",
       "fields": [
-        {"fieldPath": "generatorId", "order": "ASCENDING"},
-        {"fieldPath": "readerUid", "order": "ASCENDING"},
-        {"fieldPath": "updatedBy", "order": "ASCENDING"},
-        {"fieldPath": "updatedAt", "order": "DESCENDING"}
+        {
+          "fieldPath": "generatorId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "readerUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "updatedBy",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "updatedAt",
+          "order": "DESCENDING"
+        }
       ]
     },
     {
@@ -306,6 +318,24 @@
         },
         {
           "fieldPath": "roundId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "published",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "cycleBills",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "generatorId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subscriberId",
           "order": "ASCENDING"
         },
         {

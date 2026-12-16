@@ -6,6 +6,7 @@ import '../../services/firestore_reads.dart';
 import '../../models/user_model.dart';
 import 'repository.dart';
 import 'models.dart';
+import 'subscription_activation.dart';
 import '../metering/providers.dart';
 
 final roundsRepositoryProvider =
@@ -65,9 +66,7 @@ final cycleBillsProvider = StreamProvider((ref) {
       .collection('cycleBills')
       .where('generatorId', isEqualTo: ref.watch(tenantIdProvider));
   if (ref.watch(authProvider).profile?.role == UserRole.consumer) {
-    q = q
-        .where('userId', isEqualTo: ref.watch(authProvider).user?.uid ?? '')
-        .where('published', isEqualTo: true);
+    q = _consumerCycleScope(ref, q).where('published', isEqualTo: true);
   }
   return q.autoSnapshots(ref);
 });
@@ -91,7 +90,7 @@ final cyclePaymentsProvider = StreamProvider((ref) {
       .collection('cyclePayments')
       .where('generatorId', isEqualTo: ref.watch(tenantIdProvider));
   if (ref.watch(authProvider).profile?.role == UserRole.consumer) {
-    q = q.where('userId', isEqualTo: ref.watch(authProvider).user?.uid ?? '');
+    q = _consumerCycleScope(ref, q);
   }
   return q.autoSnapshots(ref);
 });
@@ -101,7 +100,7 @@ final accountBalancesProvider = StreamProvider((ref) {
       .collection('accountBalances')
       .where('generatorId', isEqualTo: ref.watch(tenantIdProvider));
   if (ref.watch(authProvider).profile?.role == UserRole.consumer) {
-    q = q.where('userId', isEqualTo: ref.watch(authProvider).user?.uid ?? '');
+    q = _consumerCycleScope(ref, q);
   }
   return q.autoSnapshots(ref);
 });
@@ -115,3 +114,14 @@ final roundPublishedProvider = StreamProvider.family((ref, String rid) => ref
     .limit(1)
     .autoSnapshots(ref)
     .map((s) => s.docs.isEmpty));
+
+
+Query<Map<String, dynamic>> _consumerCycleScope(
+    Ref ref, Query<Map<String, dynamic>> query) {
+  final link = ref.watch(myBillingLinkProvider).valueOrNull?.data();
+  if (link?['activationKey'] is String &&
+      link?['generatorId'] == ref.watch(tenantIdProvider)) {
+    return query.where('subscriberId', isEqualTo: link!['subscriberId']);
+  }
+  return query.where('userId', isEqualTo: ref.watch(authProvider).user?.uid ?? '');
+}

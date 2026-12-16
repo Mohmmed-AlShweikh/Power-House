@@ -8,6 +8,7 @@ import '../../services/tenant_store.dart';
 import '../../models/user_model.dart';
 import '../billing_settings/models.dart';
 import '../metering/models.dart';
+import 'subscription_number.dart';
 
 class RoundIssuanceIncomplete extends StateError {
   final int issued, total;
@@ -69,12 +70,19 @@ class RoundsRepository {
       final link =
           userId.isEmpty ? null : await tx.get(doc('billingLinks', userId));
       if (link?.exists == true) throw StateError('الحساب مرتبط مسبقاً');
+      final activation = bulkImport && userId.isEmpty && privateSubscriptionNumber(number)
+          ? subscriptionIndexKey(a.generatorId, number) : '';
+      final ticket = activation.isEmpty ? null : doc('subscriptionActivation', activation);
+      if (ticket != null && (await tx.get(ticket)).exists) {
+        throw StateError('رقم اشتراك خاص مكرر؛ تحقق من الملف');
+      }
       final account = <String, dynamic>{
         'generatorId': a.generatorId,
         'name': name.trim(),
         'phone': phone,
         'address': address,
         'number': number,
+        if (ticket != null) 'activationKey': activation,
         if (bulkImport) 'qrCode': meterQrPayload(id),
         'previousMilli': startingMilli,
         'averageMilli': 0,
@@ -86,6 +94,10 @@ class RoundsRepository {
         'linkPending': false
       };
       tx.set(ref, account);
+      if (ticket != null) {
+        tx.set(ticket, {'generatorId': a.generatorId, 'subscriberId': id, 'claimedBy': ''});
+      }
+
       tx.set(doc('readerSubscriberViews', id), readerSubscriberView(account));
       if (userId.isNotEmpty) {
         tx.set(doc('billingLinks', userId),
@@ -100,6 +112,42 @@ class RoundsRepository {
       });
     });
     return id;
+  }
+
+  Future<int> activatePrivateImportedNumbers() async {
+    final a = await owner();
+    final round = await doc('readerRounds', a.generatorId).get();
+    if (['open', 'preparing', 'closing'].contains(round.data()?['status'])) {
+      throw StateError('أنهِ الجولة الحالية قبل تهيئة الأرقام القديمة الخاصة');
+    }
+    final members = await db.collection('billingSubscribers')
+        .where('generatorId', isEqualTo: a.generatorId).get();
+    var count = 0;
+    for (final member in members.docs) {
+      if (!member.id.startsWith('import_') || member.data()['active'] != true ||
+          member.data()['userId'] != '' || !privateSubscriptionNumber(member.data()['number'] as String)) {
+        continue;
+      }
+      final indexed = await db.runTransaction((tx) async {
+        final row = (await tx.get(member.reference)).data();
+        final value = row?['number'] as String? ?? '';
+        if (row?['generatorId'] != a.generatorId || row?['active'] != true ||
+            row?['userId'] != '' || !privateSubscriptionNumber(value)) return false;
+        final key = subscriptionIndexKey(a.generatorId, value);
+        final ticket = doc('subscriptionActivation', key);
+        final existing = (await tx.get(ticket)).data();
+        if (existing != null && existing['subscriberId'] != member.id) return false;
+        if (row?['activationKey'] == key) return false;
+        if (existing == null) {
+          tx.set(ticket, {'generatorId': a.generatorId, 'subscriberId': member.id, 'claimedBy': ''});
+        }
+        tx.update(member.reference, {'activationKey': key});
+        tx.set(doc('readerSubscriberViews', member.id), readerSubscriberView(row!));
+        return true;
+      });
+      if (indexed) count++;
+    }
+    return count;
   }
 
   Future<({Set<String> numbers, int activeCount})> subscriberImportState() async {
@@ -187,11 +235,29 @@ class RoundsRepository {
           address.length > 240 || number.trim().isEmpty || number.length > 80) {
         throw FormatException(issue ?? 'تحقق من بيانات المشترك');
       }
+      if (number.trim() != old['number'] && (old['activationKey'] as String? ?? '').isNotEmpty && !editable) {
+        throw StateError('لا يمكن تغيير رقم الاشتراك بعد تفعيله');
+      }
+      final changedNumber = number.trim() != old['number'];
+      final newKey = editable && sid.startsWith('import_') && privateSubscriptionNumber(number)
+          ? subscriptionIndexKey(a.generatorId, number) : '';
+      final newTicket = changedNumber && newKey.isNotEmpty
+          ? doc('subscriptionActivation', newKey) : null;
+      if (newTicket != null) {
+        final existing = (await tx.get(newTicket)).data();
+        if (existing != null && existing['subscriberId'] != sid) {
+          throw StateError('رقم اشتراك خاص مكرر');
+        }
+        if (existing == null) {
+          tx.set(newTicket, {'generatorId': a.generatorId, 'subscriberId': sid, 'claimedBy': ''});
+        }
+      }
       final changes = <String, dynamic>{
         'name': name.trim(),
         if (editable && value != null) 'phone': value,
         'address': address.trim(),
         'number': number.trim(),
+        if (changedNumber) 'activationKey': newKey,
       };
       tx.update(record.reference, changes);
       if (old['active'] == true) {
@@ -288,7 +354,7 @@ class RoundsRepository {
           roundId: rid,
           name: data['name'],
           address: data['address'],
-          number: data['number'],
+          number: readerSafeSubscriptionNumber(data['number'] as String),
           outstandingAgorot: outstanding[sid],
           previousMilli: data['previousMilli'],
           averageMilli: data['averageMilli'],
@@ -370,7 +436,7 @@ class RoundsRepository {
     }
     // Keep each chunk below Firestore's per-transaction rules access limit.
     final all = ids.toList();
-    const size = 5;
+    const size = 3;
     for (var start = 0; start < all.length; start += size) {
       final chunk = all.skip(start).take(size);
       await db.runTransaction((tx) async {
@@ -785,9 +851,13 @@ class RoundsRepository {
     await db.runTransaction((tx) async {
       final bill = await tx.get(doc('cycleBills', billId));
       final b = bill.data();
+      final link = ownerEntry || b?['userId'] == a.uid ? null :
+          (await tx.get(doc('billingLinks', a.uid))).data();
+      final linked = link?['activationKey'] is String &&
+          link?['generatorId'] == a.generatorId && link?['subscriberId'] == b?['subscriberId'];
       if (b == null ||
           b['generatorId'] != a.generatorId ||
-          (!ownerEntry && b['userId'] != a.uid) ||
+          (!ownerEntry && b['userId'] != a.uid && !linked) ||
           (!ownerEntry && b['published'] != true) ||
           b['pendingPaymentId'] != '' ||
           amount > b['amountAgorot'] - b['paidAgorot']) {
@@ -798,7 +868,7 @@ class RoundsRepository {
         'generatorId': a.generatorId,
         'billId': billId,
         'subscriberId': b['subscriberId'],
-        'userId': b['userId'],
+        'userId': ownerEntry ? b['userId'] : a.uid,
         'roundId': b['roundId'],
         'amountAgorot': amount,
         'date': date,

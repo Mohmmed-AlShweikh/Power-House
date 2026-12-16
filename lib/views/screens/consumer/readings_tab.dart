@@ -4,24 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../features/billing_settings/models.dart';
 import '../../../features/billing_shared/widgets.dart';
 import '../../../features/rounds/providers.dart';
-import '../../../providers/auth_provider.dart';
+import '../../../features/rounds/subscription_activation.dart';
 import '../../../providers/tenant_provider.dart';
 import '../../../services/firestore_reads.dart';
 import '../../../theme/portal_tokens.dart';
 import '../../widgets/portal_components.dart';
 import '../../widgets/notification_bell.dart';
-
-final _billingLinkProvider = StreamProvider.autoDispose((ref) {
-  final uid = ref.watch(authProvider.select((a) => a.user?.uid));
-  if (uid == null || !firestoreReady(ref, operational: true)) {
-    return Stream<DocumentSnapshot<Map<String, dynamic>>?>.value(null);
-  }
-  return ref
-      .watch(firestoreProvider)
-      .collection('billingLinks')
-      .doc(uid)
-      .autoSnapshots(ref);
-});
 
 final _consumerMeterReadings = StreamProvider.autoDispose.family((
   ref,
@@ -40,7 +28,7 @@ class ConsumerReadingsTab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final link = ref.watch(_billingLinkProvider);
+    final link = ref.watch(myBillingLinkProvider);
     final tenant = ref.watch(tenantIdProvider);
     return PortalPage(
       title: 'القراءات',
@@ -49,7 +37,7 @@ class ConsumerReadingsTab extends ConsumerWidget {
       children: [
         FeatureData(
           value: link,
-          retry: () => ref.invalidate(_billingLinkProvider),
+          retry: () => ref.invalidate(myBillingLinkProvider),
           builder: (doc) {
             final data = doc?.data();
             final id = data?['subscriberId'] as String?;

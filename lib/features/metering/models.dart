@@ -1,3 +1,5 @@
+import '../rounds/subscription_number.dart';
+
 String meterQrPayload(String subscriberId) =>
     'generator-portal:meter:v1:$subscriberId';
 
@@ -73,7 +75,7 @@ Map<String, dynamic> readerSubscriberView(Map<String, dynamic> data) => {
   'generatorId': data['generatorId'],
   'readerUid': data['readerUid'],
   'name': data['name'],
-  'number': data['number'],
+  'number': readerSafeSubscriptionNumber(data['number'] as String),
   'previousMilli': data['previousMilli'],
 };
 

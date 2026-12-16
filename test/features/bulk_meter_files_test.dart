@@ -57,16 +57,32 @@ void main() {
             allOf(contains('3'), contains('4')))));
   });
 
-  test('PDF produces 56 printable pages for 1000 stable QR labels', () async {
+  test('PDF produces 32 compact A4 pages for 1000 stable QR labels', () async {
     final font =
         await rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf');
     final bytes = await buildMeterLabels([
       for (var i = 0; i < 1000; i++)
-        MeterLabel('subscriber-$i', 'اسم مشترك $i', '$i'),
+        MeterLabel('subscriber-$i', 'اسم مشترك $i'),
     ], font);
     final pdf = String.fromCharCodes(bytes);
     expect(pdf, startsWith('%PDF-'));
-    expect(RegExp(r'/Type\s*/Page\b').allMatches(pdf), hasLength(56));
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(pdf), hasLength(32));
+  });
+
+  test('PDF fits long Arabic names and starts a new page after 32 labels',
+      () async {
+    final font =
+        await rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf');
+    final bytes = await buildMeterLabels([
+      for (var i = 0; i < 33; i++)
+        MeterLabel(
+          'field-meter-$i',
+          'محمد إبراهيم عبد الرحمن عبد الله صبحي إسماعيل محمود عبد الكريم',
+        ),
+    ], font);
+    final pdf = String.fromCharCodes(bytes);
+    expect(pdf, startsWith('%PDF-'));
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(pdf), hasLength(2));
   });
 
   test(

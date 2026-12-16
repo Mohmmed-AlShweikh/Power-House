@@ -78,6 +78,31 @@ class _OwnerSubscribersTabState extends ConsumerState<OwnerSubscribersTab> {
         .toList();
     return Column(
       children: [
+      if (hasAuth)
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton.icon(
+            icon: const Icon(Icons.verified_user_outlined),
+            label: const Text('تهيئة أرقام الاشتراك الخاصة'),
+            onPressed: () async {
+              if (!await featureConfirm(context,
+                  'هيّئ الأرقام المستوردة سابقاً فقط إذا بقيت خاصة ولم تُطبع أو تُشارك مع غير أصحابها.') ||
+                  !context.mounted) return;
+              final repo = ref.read(roundsRepositoryProvider);
+              try {
+                final count = await repo.activatePrivateImportedNumbers();
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                    content: Text('تمت تهيئة $count اشتراك. الأرقام غير الآمنة لم تُفعّل.'),
+                  ));
+                }
+              } catch (error) {
+                if (context.mounted) await featureAction(context, () async => throw error);
+              }
+            },
+          ),
+        ),
+
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: TextField(

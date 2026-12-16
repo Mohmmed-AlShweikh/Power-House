@@ -429,7 +429,7 @@ class _MeterReaderScreenState extends ConsumerState<MeterReaderScreen> {
                           subtitle: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              PortalNumber('رقم الاشتراك: ${row.number}'),
+                              if (row.number.isNotEmpty) PortalNumber('رقم الاشتراك: ${row.number}'),
                               PortalNumber(
                                 'القراءة السابقة: ${formatFixed(row.previousMilli, 3)}',
                               ),
@@ -560,7 +560,7 @@ class _MeterReaderScreenState extends ConsumerState<MeterReaderScreen> {
                       final row = matches[index];
                       return ListTile(
                         title: Text(row.name),
-                        subtitle: Text('${row.address} • ${row.number}'),
+                        subtitle: Text([row.address, row.number].where((value) => value.isNotEmpty).join(' • ')),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => openReading(row),
                       );
@@ -728,7 +728,7 @@ class _MeterEntryState extends ConsumerState<MeterEntry> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(row.name, style: Theme.of(context).textTheme.titleLarge),
-            Text('${row.address} • ${row.number}'),
+            Text([row.address, row.number].where((value) => value.isNotEmpty).join(' • ')),
             PortalLabelValue(
               label: 'القراءة السابقة',
               value: formatFixed(row.previousMilli, 3),
