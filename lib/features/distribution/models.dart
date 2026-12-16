@@ -1,19 +1,32 @@
 import '../billing_settings/models.dart';
 
 class PublishResult {
-  final int sent, skipped, failed, notified;
-  const PublishResult(this.sent, this.skipped, this.failed, this.notified);
+  final int sent, skipped, failed, notified, unlinked, total;
+  final Object? firstError;
+  const PublishResult({
+    required this.sent,
+    required this.skipped,
+    required this.failed,
+    required this.notified,
+    required this.unlinked,
+    required this.total,
+    this.firstError,
+  });
+
+  int get completed => sent + skipped;
 }
 
-String billShareText(Map<String, dynamic> b) =>
-    'بوابة المولدات\nفاتورة ${DateTime.fromMillisecondsSinceEpoch(b['date'], isUtc: true).toIso8601String().substring(0, 10)}\nالمشترك: ${b['name']}\nالمبلغ: \u2066₪${formatFixed(b['amountAgorot'], 2)}\u2069\nالمدفوع: \u2066₪${formatFixed(b['paidAgorot'], 2)}\u2069\nالمتبقي: \u2066₪${formatFixed(b['amountAgorot'] - b['paidAgorot'], 2)}\u2069\nيرجى مراجعة صاحب المولد عند وجود استفسار.';
+bool cyclePublicationCurrent(Map<String, dynamic> bill) =>
+    bill['published'] == true &&
+    (bill['publicationRecipient'] ?? '') == (bill['userId'] ?? '');
 
 String cycleBillAlertBody(Map<String, dynamic> bill, int totalOutstanding) {
   final snapshot = Map<String, dynamic>.from(bill['snapshot'] as Map);
   final currentDue =
       (bill['amountAgorot'] as int) - (bill['paidAgorot'] as int);
-  final previousDue =
-      totalOutstanding > currentDue ? totalOutstanding - currentDue : 0;
+  final previousDue = totalOutstanding > currentDue
+      ? totalOutstanding - currentDue
+      : 0;
   final total = previousDue + currentDue;
   String amount(int value) => '₪${formatFixed(value, 2)}';
   String reading(String key) =>

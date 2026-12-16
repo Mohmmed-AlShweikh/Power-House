@@ -1,3 +1,7 @@
+import '../../../features/rounds/models.dart';
+import '../../../features/rounds/providers.dart';
+import '../../../features/rounds/screens.dart';
+import '../../../providers/auth_provider.dart';
 import '../../widgets/portal_keyboard.dart';
 import '../../widgets/payment_details.dart';
 import '../../widgets/portal_reason_dialog.dart';
@@ -24,6 +28,12 @@ class SubscriberDetailsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final billsAsync = ref.watch(billsProvider(sub.uid));
+    final hasAuth = ref.watch(authProvider.select((a) => a.user != null));
+    final rounds = hasAuth
+        ? (ref.watch(publishedCycleBillsProvider).valueOrNull ?? <CycleBill>[])
+            .where((b) => b.userId == sub.uid).toList()
+        : <CycleBill>[];
+
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -41,15 +51,15 @@ class SubscriberDetailsScreen extends ConsumerWidget {
           leading: const BackButton(),
         ),
         body: billsAsync.when(
-          data: (bills) => _buildBody(context, bills),
+          data: (bills) => _buildBody(context, manualBillsWithoutCycleDuplicates(bills, rounds), rounds),
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (_, __) => _buildBody(context, []),
+          error: (_, __) => _buildBody(context, [], rounds),
         ),
       ),
     );
   }
 
-  Widget _buildBody(BuildContext context, List<Bill> bills) {
+  Widget _buildBody(BuildContext context, List<Bill> bills, List<CycleBill> rounds) {
     final pendingReview =
         bills.where((b) => b.status == BillStatus.pendingReview).toList();
     final due = bills.where((b) => b.status == BillStatus.pending).toList();
@@ -60,6 +70,14 @@ class SubscriberDetailsScreen extends ConsumerWidget {
       children: [
         _SubInfoCard(sub: sub),
         const SizedBox(height: 20),
+        if (rounds.isNotEmpty) ...[
+          const PortalSection('فواتير الجولات'),
+          for (final bill in rounds)
+            Padding(
+              padding: const EdgeInsets.only(bottom: PortalTokens.md),
+              child: OwnerCycleInvoiceTile(bill: bill),
+            ),
+        ],
         if (pendingReview.isNotEmpty) ...[
           _SectionHeader(
             title: 'طلبات الدفع المعلقة',

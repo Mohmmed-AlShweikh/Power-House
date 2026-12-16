@@ -1,15 +1,20 @@
 import 'dart:typed_data';
 
-import 'package:excel/excel.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../billing_settings/models.dart';
 import '../metering/models.dart';
+import 'subscriber_workbook_cells.dart';
 
 class SubscriberImportRow {
   const SubscriberImportRow(
-      this.line, this.name, this.number, this.phone, this.previousMilli);
+    this.line,
+    this.name,
+    this.number,
+    this.phone,
+    this.previousMilli,
+  );
 
   final int line;
   final String name;
@@ -22,37 +27,33 @@ const subscriberHeaders = [
   'الاسم',
   'رقم الاشتراك',
   'رقم الهاتف',
-  'القراءة السابقة'
+  'القراءة السابقة',
 ];
 
 List<SubscriberImportRow> readSubscriberWorkbook(Uint8List bytes) {
-  final workbook = Excel.decodeBytes(bytes);
-  if (workbook.tables.isEmpty) {
-    throw const FormatException('الملف لا يحتوي على ورقة عمل');
-  }
-  final rows = workbook.tables.values.first.rows;
+  final rows = readFirstWorkbookSheet(bytes);
   if (rows.isEmpty) throw const FormatException('ورقة العمل فارغة');
 
-  String cell(List<Data?> row, int index) =>
-      index < row.length ? (row[index]?.value?.toString().trim() ?? '') : '';
-
+  final header = rows.first.line == 1 ? rows.first.cells : <int, String>{};
+  final headerColumns = <String, int>{};
+  for (final entry in header.entries) {
+    headerColumns.putIfAbsent(entry.value, () => entry.key);
+  }
   final columns = subscriberHeaders
-      .map((header) => rows.first
-          .indexWhere((cell) => cell?.value?.toString().trim() == header))
+      .map((title) => headerColumns[title])
       .toList();
-  if (columns.contains(-1)) {
+  if (columns.any((column) => column == null)) {
     throw FormatException('الأعمدة المطلوبة: ${subscriberHeaders.join('، ')}');
   }
 
   final result = <SubscriberImportRow>[];
   final numbers = <String>{};
   final issues = <String>[];
-  for (var index = 1; index < rows.length; index++) {
-    final cells = rows[index];
-    final values = columns.map((column) => cell(cells, column)).toList();
+  for (final row in rows.skip(1)) {
+    final values = columns.map((column) => row.cells[column] ?? '').toList();
     if (values.every((value) => value.isEmpty)) continue;
     final [name, number, phone, reading] = values;
-    final line = index + 1;
+    final line = row.line;
     try {
       if (name.isEmpty ||
           number.isEmpty ||

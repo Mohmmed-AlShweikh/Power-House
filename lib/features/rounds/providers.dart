@@ -5,6 +5,7 @@ import '../../providers/tenant_provider.dart';
 import '../../services/firestore_reads.dart';
 import '../../models/user_model.dart';
 import 'repository.dart';
+import 'models.dart';
 import '../metering/providers.dart';
 
 final roundsRepositoryProvider =
@@ -70,6 +71,20 @@ final cycleBillsProvider = StreamProvider((ref) {
   }
   return q.autoSnapshots(ref);
 });
+final publishedCycleBillsProvider = Provider<AsyncValue<List<CycleBill>>>((
+  ref,
+) {
+  return ref.watch(cycleBillsProvider).whenData((snapshot) {
+    final result = distinctCycleBills(
+      snapshot.docs
+          .where((doc) => doc.data()['published'] == true)
+          .map((doc) => CycleBill(doc.id, doc.data())),
+    ).toList();
+    result.sort((a, b) => b.date.compareTo(a.date));
+    return result;
+  });
+});
+
 final cyclePaymentsProvider = StreamProvider((ref) {
   var q = ref
       .watch(firestoreProvider)

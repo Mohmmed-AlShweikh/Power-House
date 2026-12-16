@@ -12,6 +12,7 @@ class PortalNavItem {
 const consumerNavItems = [
   PortalNavItem('الرئيسية', Icons.home_outlined),
   PortalNavItem('الاستهلاك', Icons.bar_chart_outlined),
+  PortalNavItem('القراءات', Icons.electric_meter_outlined),
   PortalNavItem('الفواتير', Icons.receipt_long_outlined),
   PortalNavItem('الملف', Icons.person_outline),
 ];

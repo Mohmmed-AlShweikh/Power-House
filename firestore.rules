@@ -95,7 +95,7 @@ service cloud.firestore {
     match /billingSubscribers/{id} {
       allow get: if cycleOwner(resource.data) || (owner() && !exists(/databases/$(database)/documents/billingSubscribers/$(id)));
       allow list: if cycleOwner(resource.data);
-      allow create, update: if cycleOwner(request.resource.data) && (!exists(/databases/$(database)/documents/billingSubscribers/$(id)) || same(resource.data)) && request.resource.data.keys().hasOnly(['generatorId','name','phone','address','number','previousMilli','averageMilli','recentDifferences','readerUid','userId','active','lastRoundId','linkPending','qrCode']) && (!request.resource.data.keys().hasAny(['qrCode']) || request.resource.data.qrCode == 'generator-portal:meter:v1:' + id) && (!exists(/databases/$(database)/documents/billingSubscribers/$(id)) || !resource.data.keys().hasAny(['qrCode']) || request.resource.data.get('qrCode','') == resource.data.qrCode) && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 120 && request.resource.data.phone is string && request.resource.data.phone.size() <= 32 && request.resource.data.address is string && request.resource.data.address.size() <= 240 && request.resource.data.number is string && request.resource.data.previousMilli is int && request.resource.data.previousMilli >= 0 && request.resource.data.previousMilli <= 1000000000 && request.resource.data.averageMilli is int && request.resource.data.recentDifferences is list && request.resource.data.recentDifferences.size() <= 3 && request.resource.data.readerUid is string && request.resource.data.active is bool && request.resource.data.get('linkPending',false) is bool && (request.resource.data.userId == '' || consumerMember(request.resource.data.userId, gid(me())));
+      allow create, update: if cycleOwner(request.resource.data) && (!exists(/databases/$(database)/documents/billingSubscribers/$(id)) || same(resource.data)) && request.resource.data.keys().hasOnly(['generatorId','name','phone','address','number','previousMilli','averageMilli','recentDifferences','readerUid','userId','active','lastRoundId','linkPending','qrCode']) && (!request.resource.data.keys().hasAny(['qrCode']) || request.resource.data.qrCode == 'generator-portal:meter:v1:' + id) && (!exists(/databases/$(database)/documents/billingSubscribers/$(id)) || !resource.data.keys().hasAny(['qrCode']) || request.resource.data.get('qrCode','') == resource.data.qrCode) && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 120 && request.resource.data.phone is string && request.resource.data.phone.size() <= 32 && (!exists(/databases/$(database)/documents/billingSubscribers/$(id)) || resource.data.userId == '' || request.resource.data.phone == resource.data.phone) && request.resource.data.address is string && request.resource.data.address.size() <= 240 && request.resource.data.number is string && request.resource.data.previousMilli is int && request.resource.data.previousMilli >= 0 && request.resource.data.previousMilli <= 1000000000 && request.resource.data.averageMilli is int && request.resource.data.recentDifferences is list && request.resource.data.recentDifferences.size() <= 3 && request.resource.data.readerUid is string && request.resource.data.active is bool && request.resource.data.get('linkPending',false) is bool && (request.resource.data.userId == '' || consumerMember(request.resource.data.userId, gid(me()))) && readerSubscriberViewFollows(id, request.resource.data);
     }
     match /billingLinks/{uid} {
       allow get: if (signed() && uid == request.auth.uid) || (owner() && consumerMember(uid,gid(me())));
@@ -159,7 +159,40 @@ service cloud.firestore {
     match /meterStaff/{uid} {
       allow read: if (owner() && same(resource.data)) || (signed() && uid == request.auth.uid);
       allow create: if signed() && uid == request.auth.uid && !exists(userPath(uid)) && request.resource.data.keys().hasOnly(['generatorId','name','active','inviteCode']) && request.resource.data.active == true && request.resource.data.name == getAfter(userPath(uid)).data.name && request.resource.data.generatorId == getAfter(userPath(uid)).data.generatorId && request.resource.data.inviteCode == getAfter(userPath(uid)).data.inviteCode && getAfter(userPath(uid)).data.role == 'meter_reader';
-      allow update: if owner() && same(resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active']) && request.resource.data.active == false && getAfter(userPath(uid)).data.status == 'suspended';
+      allow update: if (owner() && same(resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active']) &&
+        get(userPath(uid)).data.role == 'meter_reader' && same(get(userPath(uid)).data) &&
+        ((resource.data.active == true && request.resource.data.active == false &&
+          get(userPath(uid)).data.status == 'approved' && getAfter(userPath(uid)).data.status == 'suspended') ||
+         (resource.data.active == false && request.resource.data.active == true &&
+          get(userPath(uid)).data.status == 'suspended' && getAfter(userPath(uid)).data.status == 'approved'))) ||
+        (reader() && uid == request.auth.uid && same(resource.data) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']) &&
+          request.resource.data.name == getAfter(userPath(uid)).data.name);
+    }
+    function readerViewPath(id) {
+      return /databases/$(database)/documents/readerSubscriberViews/$(id);
+    }
+    function readerViewMatches(view, account) {
+      return account.active == true && view.generatorId == account.generatorId &&
+        view.readerUid == account.readerUid && view.name == account.name &&
+        view.number == account.number && view.previousMilli == account.previousMilli;
+    }
+    // Old clients may still change unrelated fields, but must not leave an
+    // existing reader projection pointing to a reassigned subscriber.
+    function readerSubscriberViewFollows(id, account) {
+      return !exists(readerViewPath(id)) ||
+        (account.active == false && !existsAfter(readerViewPath(id))) ||
+        readerViewMatches(getAfter(readerViewPath(id)).data, account);
+    }
+    match /readerSubscriberViews/{id} {
+      allow read: if (owner() && same(resource.data)) ||
+        (reader() && same(resource.data) && resource.data.readerUid == request.auth.uid);
+      allow create, update: if owner() && same(request.resource.data) &&
+        (!exists(readerViewPath(id)) || same(resource.data)) &&
+        request.resource.data.keys().hasOnly(['generatorId','readerUid','name','number','previousMilli']) &&
+        readerViewMatches(request.resource.data,
+          getAfter(/databases/$(database)/documents/billingSubscribers/$(id)).data);
+      allow delete: if owner() && same(resource.data);
     }
     function openRound(data) {
       let round=get(/databases/$(database)/documents/readerRounds/$(data.generatorId)).data;
@@ -187,9 +220,16 @@ service cloud.firestore {
         (owner() || (!data.get('newMeter',false) && !data.keys().hasAny(['startingMilli','reason']))) &&
         (row.averageMilli == 0 || data.currentMilli - data.previousMilli <= row.averageMilli * 3 || data.confirmedJump);
     }
+    function linkedMeterReading(data) {
+      let link = get(/databases/$(database)/documents/billingLinks/$(request.auth.uid)).data;
+      return link.generatorId == gid(me()) && same(data) && data.subscriberId == link.subscriberId;
+    }
     match /meterReadings/{id} {
-      allow get: if (owner() && same(get(/databases/$(database)/documents/meterAssignments/$(id)).data)) || (reader() && assigned(get(/databases/$(database)/documents/meterAssignments/$(id)).data,id));
-      allow list: if (owner() && same(resource.data)) || assigned(resource.data,id);
+      allow get: if (owner() && same(get(/databases/$(database)/documents/meterAssignments/$(id)).data)) || (reader() && assigned(get(/databases/$(database)/documents/meterAssignments/$(id)).data,id)) || (approved() && consumer(me()) && linkedMeterReading(resource.data));
+      allow list: if (owner() && same(resource.data)) || assigned(resource.data,id) ||
+        (reader() && same(resource.data) && resource.data.readerUid == request.auth.uid &&
+          resource.data.updatedBy == request.auth.uid) ||
+        (approved() && consumer(me()) && linkedMeterReading(resource.data));
       allow create, update: if ((owner() && same(request.resource.data) && openRound(request.resource.data)) || assigned(request.resource.data,id)) && validReading(request.resource.data,id);
     }
 
@@ -198,7 +238,14 @@ service cloud.firestore {
         (owner() && consumer(resource.data) && same(resource.data)));
       allow list: if superAdmin() || (owner() && consumer(resource.data) && same(resource.data));
       allow create: if !request.resource.data.keys().hasAny(['password', 'passwordUpdatedAt']) && (superAdmin() || canEnroll(request.resource.data, uid) || invited(request.resource.data, uid));
-      allow update: if (owner() && same(resource.data) && resource.data.role == 'meter_reader' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','rejectionReason']) && request.resource.data.status == 'suspended' && request.resource.data.rejectionReason is string && request.resource.data.rejectionReason.size()>0 && getAfter(/databases/$(database)/documents/meterStaff/$(uid)).data.active == false) || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['password', 'passwordUpdatedAt']) && (superAdmin() ||
+      allow update: if (owner() && same(resource.data) && resource.data.role == 'meter_reader' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','rejectionReason']) &&
+        same(get(/databases/$(database)/documents/meterStaff/$(uid)).data) &&
+        ((resource.data.status == 'approved' && request.resource.data.status == 'suspended' && request.resource.data.rejectionReason is string && request.resource.data.rejectionReason.size()>0 &&
+          get(/databases/$(database)/documents/meterStaff/$(uid)).data.active == true &&
+          getAfter(/databases/$(database)/documents/meterStaff/$(uid)).data.active == false) ||
+         (resource.data.status == 'suspended' && request.resource.data.status == 'approved' && request.resource.data.rejectionReason == '' &&
+          get(/databases/$(database)/documents/meterStaff/$(uid)).data.active == false &&
+          getAfter(/databases/$(database)/documents/meterStaff/$(uid)).data.active == true))) || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['password', 'passwordUpdatedAt']) && (superAdmin() ||
         (signed() && uid == request.auth.uid && validContact(request.resource.data) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'address', 'phone', 'idNumber'])) ||
         (owner() && consumer(resource.data) && same(resource.data) && validContact(request.resource.data) &&
@@ -214,7 +261,7 @@ service cloud.firestore {
     }
     function validGeneratorState(data) {
       return data.get('operatingHours', 0) is int &&
-        data.get('operatingHours', 0) >= 0 && data.get('operatingHours', 0) <= 32767 &&
+        data.get('operatingHours', 0) >= 0 && data.get('operatingHours', 0) <= 131071 &&
         data.get('isOn', false) is bool && data.get('pricePerKwh', 2) is number && data.get('pricePerKwh', 2) >= 0;
     }
     function validGeneratorReview(data) {

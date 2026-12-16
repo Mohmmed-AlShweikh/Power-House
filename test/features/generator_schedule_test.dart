@@ -14,75 +14,113 @@ void main() {
     const base = GeneratorSchedule(0);
     final schedule = base.toggle(9).toggle(10).toggle(23);
     expect(schedule.periods, [
+      (start: 8, end: 9, operating: false),
       (start: 9, end: 11, operating: true),
       (start: 11, end: 23, operating: false),
       (start: 23, end: 24, operating: true),
+      (start: 24, end: 25, operating: false),
     ]);
-    expect(base.periods.single, (start: 9, end: 24, operating: false));
+    expect(base.periods.single, (start: 8, end: 25, operating: false));
     expect(GeneratorSchedule.fromStorage(null), isNull);
-    expect(GeneratorSchedule.fromStorage(32768), isNull);
+    expect(GeneratorSchedule.fromStorage(131072), isNull);
+  });
+
+  test('new hour slots preserve the legacy mask and noon', () {
+    final legacy = GeneratorSchedule.fromStorage(1 | (1 << 3))!;
+    expect(legacy.operatesAt(8), isFalse);
+    expect(legacy.operatesAt(9), isTrue);
+    expect(legacy.operatesAt(12), isTrue);
+    expect(legacy.operatesAt(0), isFalse);
+    final updated = legacy.toggle(8).toggle(24);
+    expect(updated.operatingHours, 98313);
+    expect(updated.operatesAt(8), isTrue);
+    expect(updated.operatesAt(9), isTrue);
+    expect(updated.operatesAt(12), isTrue);
+    expect(updated.operatesAt(0), isTrue);
+    expect(updated.periods.last, (start: 24, end: 25, operating: true));
+    expect(scheduleHourLabel(24), '12:00 منتصف الليل');
+    expect(scheduleHourLabel(12), '12:00 م');
   });
 
   testWidgets(
-      'read-only panel displays periods and distinguishes all-off from unset',
-      (tester) async {
-    Future<void> display(GeneratorSchedule? schedule) => tester.pumpWidget(
-          MaterialApp(
-              home: Scaffold(body: GeneratorSchedulePanel(schedule: schedule))),
-        );
-    await display(null);
-    expect(find.text('جدول التشغيل غير محدد بعد'), findsOneWidget);
-    await display(const GeneratorSchedule(0));
-    expect(find.text('توقف'), findsOneWidget);
-    expect(find.textContaining('12:00 منتصف الليل'), findsOneWidget);
-    expect(find.text('تعديل'), findsNothing);
-  });
+    'read-only panel displays periods and distinguishes all-off from unset',
+    (tester) async {
+      Future<void> display(GeneratorSchedule? schedule) => tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: GeneratorSchedulePanel(schedule: schedule)),
+        ),
+      );
+      await display(null);
+      expect(find.text('جدول التشغيل غير محدد بعد'), findsOneWidget);
+      await display(const GeneratorSchedule(0));
+      expect(find.text('توقف'), findsOneWidget);
+      expect(find.textContaining('1:00 ص'), findsOneWidget);
+      expect(find.text('تعديل'), findsNothing);
+    },
+  );
 
   test(
-      'schedule-only edit preserves billing and owner can atomically save both',
-      () async {
-    final fixture = BillingFixture();
-    await fixture.seed();
-    final service = FirebaseService.forTesting(fixture.db, () => 'o');
-    final consumer = FirebaseService.forTesting(fixture.db, () => 'c');
-    final generator = fixture.db.collection('generators').doc('g');
-    final billing = fixture.db.collection('billingSettings').doc('g');
-    final initialBilling = (await billing.get()).data();
-    await service.updateOperatingSchedule(const GeneratorSchedule(3));
-    expect((await generator.get()).data()!['operatingHours'], 3);
-    expect((await billing.get()).data(), initialBilling);
-    await expectLater(
+    'schedule-only edit preserves billing and owner can atomically save both',
+    () async {
+      final fixture = BillingFixture();
+      await fixture.seed();
+      final service = FirebaseService.forTesting(fixture.db, () => 'o');
+      final consumer = FirebaseService.forTesting(fixture.db, () => 'c');
+      final generator = fixture.db.collection('generators').doc('g');
+      final billing = fixture.db.collection('billingSettings').doc('g');
+      final initialBilling = (await billing.get()).data();
+      await service.updateOperatingSchedule(const GeneratorSchedule(3));
+      expect((await generator.get()).data()!['operatingHours'], 3);
+      expect((await billing.get()).data(), initialBilling);
+      await expectLater(
         consumer.updateOperatingSchedule(const GeneratorSchedule(0)),
-        throwsStateError);
-    await expectLater(
+        throwsStateError,
+      );
+      await expectLater(
         service.updatePricePerKwh(-1, schedule: const GeneratorSchedule(2)),
-        throwsA(isA<Exception>()));
-    expect((await generator.get()).data()!['operatingHours'], 3);
-    await service.updatePricePerKwh(3, schedule: const GeneratorSchedule(4));
-    expect((await generator.get()).data()!['operatingHours'], 4);
-    expect((await billing.get()).data()!['priceAgorot'], 300);
-  });
-  testWidgets('saving owner hours updates a listening schedule card',
-      (tester) async {
+        throwsA(isA<Exception>()),
+      );
+      expect((await generator.get()).data()!['operatingHours'], 3);
+      await service.updatePricePerKwh(3, schedule: const GeneratorSchedule(4));
+      expect((await generator.get()).data()!['operatingHours'], 4);
+      expect((await billing.get()).data()!['priceAgorot'], 300);
+    },
+  );
+  testWidgets('saving owner hours updates a listening schedule card', (
+    tester,
+  ) async {
     final fixture = BillingFixture();
     await fixture.seed();
     final generator = fixture.db.collection('generators').doc('g');
     final service = FirebaseService.forTesting(fixture.db, () => 'o');
-    await tester.pumpWidget(ProviderScope(
+    await tester.pumpWidget(
+      ProviderScope(
         overrides: [
           firebaseServiceProvider.overrideWithValue(service),
-          generatorProvider.overrideWith((ref) => generator.snapshots().map(
+          generatorProvider.overrideWith(
+            (ref) => generator.snapshots().map(
               (doc) => GeneratorState(
-                  schedule: GeneratorSchedule.fromStorage(
-                      doc.data()?['operatingHours'])))),
+                schedule: GeneratorSchedule.fromStorage(
+                  doc.data()?['operatingHours'],
+                ),
+              ),
+            ),
+          ),
         ],
-        child: MaterialApp(home: Consumer(builder: (context, ref, _) {
-          return Scaffold(
-              body: GeneratorSchedulePanel(
-            schedule: ref.watch(generatorProvider).valueOrNull?.schedule,
-            onEdit: () => showGeneratorSettings(context, ref),
-          ));
-        }))));
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref, _) {
+              return Scaffold(
+                body: GeneratorSchedulePanel(
+                  schedule: ref.watch(generatorProvider).valueOrNull?.schedule,
+                  onEdit: () => showGeneratorSettings(context, ref),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('تعديل'));
     await tester.pumpAndSettle();
@@ -97,6 +135,6 @@ void main() {
     expect((await generator.get()).data()!['operatingHours'], 1);
     expect(find.text('9:00 ص – 10:00 ص'), findsOneWidget);
     expect(find.text('تشغيل'), findsOneWidget);
-    expect(find.text('توقف'), findsOneWidget);
+    expect(find.text('توقف'), findsNWidgets(2));
   });
 }

@@ -11,6 +11,7 @@ import '../../widgets/portal_components.dart';
 import '../../../services/local_notification_service.dart';
 import 'home_tab.dart';
 import 'usage_tab.dart';
+import 'readings_tab.dart';
 import 'bills_tab.dart';
 import 'profile_tab.dart';
 
@@ -79,6 +80,7 @@ class _ConsumerShellState extends ConsumerState<ConsumerShell> {
     final tabs = [
       const HomeTab(),
       const UsageTab(),
+      const ConsumerReadingsTab(),
       const BillsTab(),
       const ProfileTab(),
     ];

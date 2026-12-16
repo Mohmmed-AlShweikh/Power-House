@@ -144,8 +144,48 @@ test('reader cannot see prices, money, past rounds or other generator; current r
  await updateDoc(doc(db('oa'),'readerRounds','a'),{status:'closed'});await assertFails(getDoc(doc(r,'meterReadings','round_ca')));await assertFails(setDoc(doc(r,'meterReadings','round_ca'),value));
 });
 test('owner revocation immediately blocks reader and cannot be self-reversed',async()=>{await seedReader();const f=db('oa'),b=writeBatch(f);b.update(doc(f,'meterStaff','ra'),{active:false});b.update(doc(f,'users','ra'),{status:'suspended',rejectionReason:'إلغاء الصلاحية'});await assertSucceeds(b.commit());await assertFails(getDoc(doc(db('ra'),'readerRounds','a')));await assertFails(updateDoc(doc(db('ra'),'meterStaff','ra'),{active:true}));});
+test('only the responsible owner can atomically restore a revoked meter reader',async()=>{
+ await seedReader();
+ const r=db('ra'),a=db('oa'),other=db('ob');
+ const change=(f,active)=>{const b=writeBatch(f);b.update(doc(f,'meterStaff','ra'),{active});b.update(doc(f,'users','ra'),{status:active?'approved':'suspended',rejectionReason:active?'':'إلغاء الصلاحية'});return b.commit();};
+ await assertSucceeds(change(a,false));
+ await assertFails(change(r,true));await assertFails(change(other,true));
+ await assertFails(updateDoc(doc(a,'meterStaff','ra'),{active:true}));
+ await assertSucceeds(change(a,true));
+ await assertSucceeds(getDoc(doc(r,'readerRounds','a')));
+});
+test('between-round catalog is scoped to the current reader; no private account document',async()=>{
+ await seedReader();
+ await env.withSecurityRulesDisabled(async c=>{
+  const f=c.firestore();await updateDoc(doc(f,'readerRounds','a'),{status:'closed'});
+  for(const [id,readerUid] of [['own','ra'],['other','rb']]){
+   await setDoc(doc(f,'readerSubscriberViews',id),{generatorId:'a',readerUid,name:id,number:'001',previousMilli:2000});
+   await setDoc(doc(f,'billingSubscribers',id),{generatorId:'a',readerUid,phone:'0590000000'});
+  }
+ });
+ const r=db('ra');
+ const visible=await assertSucceeds(getDocs(query(collection(r,'readerSubscriberViews'),where('generatorId','==','a'),where('readerUid','==','ra'))));
+ assert.deepEqual(visible.docs.map(d=>d.id),['own']);
+ await assertFails(getDoc(doc(r,'readerSubscriberViews','other')));
+ await assertFails(getDoc(doc(r,'billingSubscribers','own')));
+ await assertFails(updateDoc(doc(r,'readerSubscriberViews','own'),{previousMilli:9000}));
+});
+
 const cycleData=()=>({generatorId:'a',roundId:'round',subscriberId:'ca',userId:'ca',name:'مشترك',date:Date.now(),snapshot:{amountAgorot:10000},amountAgorot:10000,paidAgorot:0,paymentSequence:0,pendingPaymentId:'',published:false,status:'unpaid',revision:0});
 async function seedCycle(){await seedReader();await env.withSecurityRulesDisabled(async c=>{const f=c.firestore();await setDoc(doc(f,'cycleBills','round_ca'),cycleData());await setDoc(doc(f,'accountBalances','ca'),{generatorId:'a',subscriberId:'ca',userId:'ca',billedAgorot:10000,collectedAgorot:0});await setDoc(doc(f,'billingSubscribers','ca'),{generatorId:'a',userId:'ca',name:'مشترك',phone:'',address:'حي',number:'1',previousMilli:20000,averageMilli:1000,recentDifferences:[1000],readerUid:'ra',active:true,lastRoundId:''});});}
+test('closed-round history returns only the reader’s own recorded readings',async()=>{
+ await seedReader();
+ await env.withSecurityRulesDisabled(async c=>{
+  const f=c.firestore();await updateDoc(doc(f,'readerRounds','a'),{status:'closed'});
+  for(const [id,readerUid,updatedBy] of [['mine','ra','ra'],['owner','ra','oa'],['other','rb','rb']]){
+   await setDoc(doc(f,'meterReadings',id),{generatorId:'a',roundId:'round',readerUid,updatedBy,previousMilli:1000,currentMilli:2000,updatedAt:serverTimestamp()});
+  }
+ });
+ const r=db('ra');
+ const visible=await assertSucceeds(getDocs(query(collection(r,'meterReadings'),where('generatorId','==','a'),where('readerUid','==','ra'),where('updatedBy','==','ra'))));
+ assert.deepEqual(visible.docs.map(d=>d.id),['mine']);
+ await assertFails(getDocs(query(collection(r,'meterReadings'),where('generatorId','==','a'),where('readerUid','==','ra'))));
+});
 test('new round collections owner only and isolated; no reader money or past/private subscriber data',async()=>{await seedCycle();const f=db('oa');const round={generatorId:'a',status:'open',date:Date.now(),cycleDays:10,settings:{priceAgorot:100},subscriberIds:['ca'],createdBy:'oa'};await assertSucceeds(setDoc(doc(f,'billingRounds','round'),round));await assertSucceeds(setDoc(doc(f,'billingLinks','ca'),{generatorId:'a',subscriberId:'ca'}));await assertSucceeds(setDoc(doc(f,'readingCorrections','x'),{generatorId:'a',billId:'round_ca',before:{},after:{},reason:'تصحيح',by:'oa',at:serverTimestamp()}));for(const [col,id]of [['billingRounds','round'],['billingSubscribers','ca'],['readingCorrections','x'],['accountBalances','ca'],['cycleBills','round_ca']]){await assertSucceeds(getDoc(doc(f,col,id)));for(const uid of ['ra','ob','cb']){await assertFails(getDoc(doc(db(uid),col,id)));await assertFails(setDoc(doc(db(uid),col,id),{...round}));}}await assertSucceeds(getDoc(doc(db('ca'),'accountBalances','ca')));await assertFails(getDoc(doc(db('ca'),'cycleBills','round_ca')));await assertFails(updateDoc(doc(db('ca'),'accountBalances','ca'),{collectedAgorot:10000}));await assertFails(updateDoc(doc(f,'readingCorrections','x'),{reason:'إخفاء'}));});
 test('partial payment atomic submission and immutable approval cannot duplicate or exceed balance',async()=>{
  await seedCycle();const owner=db('oa'),c=db('ca');await updateDoc(doc(owner,'cycleBills','round_ca'),{published:true});await assertSucceeds(getDoc(doc(c,'cycleBills','round_ca')));
@@ -266,8 +306,46 @@ test('daily schedule is readable by the tenant and writable only by its owner', 
  await assertFails(updateDoc(doc(db('ca'), 'generators', 'a'), {operatingHours: 5}));
  await assertFails(updateDoc(doc(db('ob'), 'generators', 'a'), {operatingHours: 5}));
  await assertFails(getDoc(doc(db('cb'), 'generators', 'a')));
- for (const operatingHours of [32768, -1, 1.5, '3']) {
+ for (const operatingHours of [32768, 65536, 131071]) {
+  await assertSucceeds(updateDoc(own, {operatingHours}));
+ }
+ for (const operatingHours of [131072, -1, 1.5, '3']) {
   await assertFails(updateDoc(own, {operatingHours}));
  }
  await assertSucceeds(updateDoc(own, {operatingHours: 0}));
+});
+
+test('linked subscriber can query only their own meter readings and cannot write them', async () => {
+  await env.withSecurityRulesDisabled(async ctx => {
+    const demo = ctx.firestore();
+    await setDoc(doc(demo, 'billingLinks', 'ca'), {generatorId: 'a', subscriberId: 'one'});
+    for (const [id, generatorId, subscriberId] of [['own','a','one'], ['other','a','two'], ['cross','b','one']]) {
+      await setDoc(doc(demo, 'meterReadings', id), {generatorId, subscriberId, currentMilli: 1250});
+    }
+  });
+  const store = db('ca'), readings = collection(store, 'meterReadings');
+  const own = query(readings, where('generatorId','==','a'), where('subscriberId','==','one'));
+  assert.equal((await assertSucceeds(getDocs(own))).size, 1);
+  await assertFails(getDocs(query(readings, where('generatorId','==','a'))));
+  await assertFails(getDoc(doc(readings,'other')));
+  await assertFails(getDoc(doc(readings,'cross')));
+  await assertFails(getDoc(doc(db('cb'), 'meterReadings', 'own')));
+  await assertFails(updateDoc(doc(readings,'own'), {currentMilli: 0}));
+});
+
+test('owner can correct an unlinked subscriber phone but not an already linked phone', async () => {
+  await env.withSecurityRulesDisabled(async ctx => {
+    const demo = ctx.firestore();
+    for (const [id,userId] of [['loose',''],['bound','ca']]) {
+      await setDoc(doc(demo,'billingSubscribers',id), {
+        generatorId:'a',name:'اسم',phone:'0591234567',address:'',number:id,
+        previousMilli:0,averageMilli:0,recentDifferences:[],readerUid:'oa',
+        userId,active:true,lastRoundId:'',linkPending:false
+      });
+    }
+  });
+  const owner = db('oa');
+  await assertSucceeds(updateDoc(doc(owner,'billingSubscribers','loose'),{phone:'0561234567'}));
+  await assertFails(updateDoc(doc(owner,'billingSubscribers','bound'),{phone:'0561234567'}));
+  await assertSucceeds(updateDoc(doc(owner,'billingSubscribers','bound'),{name:'اسم محدث'}));
 });

@@ -26,7 +26,9 @@ dependencies:
   intl: ^0.20.2
   mobile_scanner: ^6.0.11
   qr_flutter: ^4.1.0
+  archive: ^3.6.1
   excel: ^4.0.6
+  xml: ^6.6.1
   file_picker: ^8.3.7
   pdf: ^3.11.3
   printing: ^5.14.2

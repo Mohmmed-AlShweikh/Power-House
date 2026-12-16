@@ -1,6 +1,16 @@
 {
   "indexes": [
     {
+      "collectionGroup": "meterReadings",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "generatorId", "order": "ASCENDING"},
+        {"fieldPath": "readerUid", "order": "ASCENDING"},
+        {"fieldPath": "updatedBy", "order": "ASCENDING"},
+        {"fieldPath": "updatedAt", "order": "DESCENDING"}
+      ]
+    },
+    {
       "collectionGroup": "bills",
       "queryScope": "COLLECTION",
       "fields": [

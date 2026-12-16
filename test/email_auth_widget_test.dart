@@ -293,6 +293,23 @@ void main() {
       await tap(t, 'إنشاء الحساب وإرسال التحقق');
       expect(service.submittedEmail, 'new@example.com');
     });
+    testWidgets('worker registers with only invite, email and password ${brightness.name}',
+        (t) async {
+      final service = FakeCredentials();
+      await boot(t, CredentialMode.create, service, brightness);
+      await tap(t, 'عامل قراءة');
+      expect(find.byType(TextField), findsNWidgets(3));
+      expect(find.byKey(const ValueKey('password-confirm')), findsNothing);
+      expect(find.textContaining('أكّد بريدك لبدء قراءة العدادات'), findsOneWidget);
+      await field(t, 'reader-invite', 'missing');
+      await field(t, 'email', 'reader@example.com');
+      await field(t, 'password', 'Strong123');
+      await tap(t, 'إنشاء الحساب وإرسال التحقق');
+      expect(service.submittedEmail, isNull);
+      await field(t, 'reader-invite', List.filled(32, 'a').join());
+      await tap(t, 'إنشاء الحساب وإرسال التحقق');
+      expect(service.submittedEmail, 'reader@example.com');
+    });
     testWidgets(
         'password reset by email does not disclose existence ${brightness.name}',
         (t) async {

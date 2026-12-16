@@ -98,6 +98,7 @@ class _RouterNotifier extends ChangeNotifier {
       loggedIn: authState.user != null,
       profile: authState.profile,
       needsRegistration: authState.needsRegistration,
+      pendingReaderEnrollment: authState.pendingReaderEnrollment,
       tenantLoading: tenant?.isLoading ?? false,
       tenantAvailable: tenant == null ||
           (!tenant.hasError && (tenant.valueOrNull?.available ?? false)),
@@ -123,13 +124,15 @@ final routerProvider = Provider<GoRouter>((ref) {
     redirect: notifier.redirect,
     routes: [
       GoRoute(path:'/distribution',builder:(_,__)=>const DistributionScreen()),
-      GoRoute(path:'/bill-sharing/:rid',builder:(_,s)=>BillSharingScreen(s.pathParameters['rid']!)),
+      GoRoute(path:'/bill-sharing/:rid',redirect:(_,__)=>'/distribution'),
       GoRoute(path:'/finance',builder:(_,__)=>const FinanceScreen()),
       GoRoute(path:'/rounds',builder:(_,__)=>const RoundsScreen()),
       GoRoute(path:'/round/:id',builder:(_,s)=>RoundScreen(s.pathParameters['id']!)),
       GoRoute(path:'/cycle-statement',builder:(_,__)=>const CycleStatementScreen()),
       GoRoute(path:'/reader',builder:(_,__)=>const MeterReaderScreen()),
-      GoRoute(path:'/reader-join',builder:(_,__)=>const ReaderJoinScreen()),
+      GoRoute(
+          path: '/reader-registration-retry',
+          builder: (_, __) => const ReaderRegistrationRetryScreen()),
       GoRoute(path:'/meter-staff',builder:(_,__)=>const MeterStaffScreen()),
       GoRoute(
           path: '/billing-settings',

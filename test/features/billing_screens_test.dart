@@ -73,13 +73,12 @@ void main() {
       addTearDown(t.view.resetDevicePixelRatio);
       final cases = <String, Widget>{
         'staff': const MeterStaffScreen(),
-        'reader_join': const ReaderJoinScreen(),
+        'reader_retry': const ReaderRegistrationRetryScreen(),
         'rounds': const RoundsScreen(),
         'round_entry': RoundScreen(open),
         'statement': const CycleStatementScreen(),
         'finance': const FinanceScreen(),
         'distribution': const DistributionScreen(),
-        'whatsapp': BillSharingScreen(rid),
         'reader': const MeterReaderScreen()
       };
       for (final e in cases.entries) {

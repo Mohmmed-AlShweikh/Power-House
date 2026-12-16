@@ -7,6 +7,7 @@ class Bill {
   final String id;
   final String generatorId;
   final String userId;
+  final String? roundBillId;
   final String month;
   final int year;
   final int? weekNumber;
@@ -26,6 +27,7 @@ class Bill {
     required this.id,
     this.generatorId = defaultGeneratorId,
     required this.userId,
+    this.roundBillId,
     required this.month,
     required this.year,
     this.weekNumber,
@@ -46,6 +48,7 @@ class Bill {
       id: id,
       generatorId: normalizedGeneratorId(map['generatorId']),
       userId: map['userId'] ?? '',
+      roundBillId: map['roundBillId'] is String ? map['roundBillId'] : null,
       month: map['month'] ?? '',
       year: map['year'] ?? 2024,
       weekNumber: weekValue is int
@@ -71,6 +74,7 @@ class Bill {
     final data = {
       'generatorId': generatorId,
       'userId': userId,
+      if (roundBillId != null) 'roundBillId': roundBillId,
       'month': month,
       'year': year,
       'amount': amount,
