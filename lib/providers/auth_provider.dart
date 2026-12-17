@@ -297,7 +297,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
   Future<void> updateProfile(
       {String? name, String? address, String? phone, String? idNumber}) async {
     final uid = state.user?.uid;
-    if (uid == null) return;
+    if (uid == null) throw const CredentialFailure('سجّل الدخول لحفظ البيانات');
     final data = <String, dynamic>{};
     if (name != null) data['name'] = name;
     if (address != null) data['address'] = address;
@@ -307,7 +307,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
     if(idNumber!=null)data['idNumber']=normalizeDigits(idNumber).trim();
     if (data.isNotEmpty) {
       final userRef = _db.collection('users').doc(uid);
-      if (state.profile?.role == UserRole.meterReader && name != null) {
+      if (state.profile?.role == UserRole.meterReader &&
+          name != null && name != state.profile?.name) {
         // Keep the label the owner selects in bulk assignments in sync.
         final batch = _db.batch()
           ..update(userRef, data)

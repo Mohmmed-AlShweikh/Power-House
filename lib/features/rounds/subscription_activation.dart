@@ -31,7 +31,8 @@ class SubscriptionActivationRepository {
   final TenantStore store;
 
   Future<SubscriptionActivationResult> claim(String value) async {
-    if (!privateSubscriptionNumber(value)) {
+    if (!numericSubscriptionNumber(value) &&
+        !privateSubscriptionNumber(value)) {
       return SubscriptionActivationResult.notPrivate;
     }
     final actor = await store.actor();

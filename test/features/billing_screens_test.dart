@@ -64,6 +64,13 @@ void main() {
         'active': true,
         'inviteCode': 'code'
       });
+      for (final invite in ['a'.padRight(32, 'a'), 'b'.padRight(32, 'b')]) {
+        await f.db.collection('meterInvites').doc(invite).set({
+          'generatorId': 'g',
+          'revoked': true,
+          'usedBy': '',
+        });
+      }
       await f.owner.assignReader('c', 'r');
       final open = await f.owner.openRound(DateTime.utc(2026, 11, 15));
       await f.owner.ownerReading(open, 'c', 40000);

@@ -2,7 +2,7 @@ import {before,beforeEach,after,test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing';
-import {doc,getDoc,setDoc,updateDoc,collection,getDocs,query,where,writeBatch,runTransaction,serverTimestamp} from 'firebase/firestore';
+import {doc,getDoc,setDoc,updateDoc,collection,getDocs,query,where,orderBy,limit,writeBatch,runTransaction,serverTimestamp} from 'firebase/firestore';
 if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8089')throw new Error('Local demo Firestore required');
 let env;
 const profile=(role,generatorId,status='approved',uid='test')=>({name:role,email:uid+'@example.test',credentialVersion:2,phone:'0591234567',idNumber:'',role,generatorId,status,subscriptionStatus:'active',ampereLimit:0,createdAt:1});
@@ -154,6 +154,18 @@ test('only the responsible owner can atomically restore a revoked meter reader',
  await assertSucceeds(change(a,true));
  await assertSucceeds(getDoc(doc(r,'readerRounds','a')));
 });
+test('active reader contact changes and atomic rename keep the staff label in sync',async()=>{
+ await seedReader();
+ const f=db('ra'), user=doc(f,'users','ra'), staff=doc(f,'meterStaff','ra');
+ await assertSucceeds(updateDoc(user,{name:'meter_reader',address:'غزة',phone:'0599636363',idNumber:'123123123'}));
+ await assertFails(updateDoc(staff,{name:'اسم عشوائي'}));
+ const b=writeBatch(f);
+ b.update(user,{name:'عامل جديد',address:'غزة',phone:'0599636363',idNumber:'123123123'});
+ b.update(staff,{name:'عامل جديد'});
+ await assertSucceeds(b.commit());
+ assert.equal((await getDoc(staff)).data().name,'عامل جديد');
+ await assertFails(updateDoc(user,{generatorId:'b'}));
+});
 test('between-round catalog is scoped to the current reader; no private account document',async()=>{
  await seedReader();
  await env.withSecurityRulesDisabled(async c=>{
@@ -182,7 +194,10 @@ test('closed-round history returns only the reader’s own recorded readings',as
   }
  });
  const r=db('ra');
- const visible=await assertSucceeds(getDocs(query(collection(r,'meterReadings'),where('generatorId','==','a'),where('readerUid','==','ra'),where('updatedBy','==','ra'))));
+ const scoped=query(collection(r,'meterReadings'),where('generatorId','==','a'),where('readerUid','==','ra'),where('updatedBy','==','ra'));
+ const latest=await assertSucceeds(getDocs(query(scoped,orderBy('updatedAt','desc'),limit(1))));
+ const visible=await assertSucceeds(getDocs(query(scoped,where('roundId','==','round'))));
+ assert.deepEqual(latest.docs.map(d=>d.id),['mine']);
  assert.deepEqual(visible.docs.map(d=>d.id),['mine']);
  await assertFails(getDocs(query(collection(r,'meterReadings'),where('generatorId','==','a'),where('readerUid','==','ra'))));
 });
@@ -400,4 +415,47 @@ test('private subscription activation is atomic, one-time and tenant-scoped', as
   p.set(ref(a,'cyclePayments',bid+'_1'),{generatorId:'a',billId:bid,subscriberId:sid,userId:ah,roundId:'round',amountAgorot:500,date:Date.now(),reference:'demo',method:'cash',status:'pending',sequence:1,submittedAt:serverTimestamp()});
   await assertSucceeds(p.commit());
   await assertFails(getDoc(ref(b,'cyclePayments',bid+'_1')));
+});
+
+test('existing short numeric subscription links only to its previously authorized verified email', async () => {
+  const key = 'a'.repeat(64), sid = 'import_002';
+  const o = db('oa'), subscriber = db('ca'), wrong = db('impostor');
+  const x = (f, group, id) => doc(f, group, id);
+  await env.withSecurityRulesDisabled(async ctx => {
+    const f = ctx.firestore();
+    await setDoc(x(f,'users','impostor'),profile('user','a','approved','impostor'));
+    await setDoc(x(f,'billingSubscribers',sid),{
+      generatorId:'a',name:'مشترك',phone:'',address:'',number:'002',
+      readerUid:'oa',userId:'',active:true,previousMilli:1200,averageMilli:0,
+      recentDifferences:[],lastRoundId:'',linkPending:false
+    });
+  });
+  function prepare(f, authorizedEmail) {
+    const b = writeBatch(f);
+    b.update(x(f,'billingSubscribers',sid),{activationKey:key});
+    b.set(x(f,'subscriptionActivation',key),{
+      generatorId:'a',subscriberId:sid,claimedBy:'',
+      ...authorizedEmail && {authorizedEmail}
+    });
+    return b.commit();
+  }
+  await assertFails(prepare(o, null));
+  await assertFails(prepare(db('ob'),'ca@example.test'));
+  await assertSucceeds(prepare(o,'other@example.test'));
+  await assertFails(getDoc(x(subscriber,'subscriptionActivation',key)));
+  await assertSucceeds(updateDoc(x(o,'subscriptionActivation',key),{authorizedEmail:'ca@example.test'}));
+  await assertFails(getDoc(x(wrong,'subscriptionActivation',key)));
+  await assertFails(getDoc(x(db('ca',false),'subscriptionActivation',key)));
+  await assertFails(getDoc(x(db('cb'),'subscriptionActivation',key)));
+  await assertSucceeds(getDoc(x(subscriber,'subscriptionActivation',key)));
+  function claim(f, uid) {
+    const b = writeBatch(f);
+    b.update(x(f,'subscriptionActivation',key),{claimedBy:uid});
+    b.update(x(f,'billingSubscribers',sid),{userId:uid});
+    b.set(x(f,'billingLinks',uid),{generatorId:'a',subscriberId:sid,activationKey:key});
+    return b.commit();
+  }
+  await assertFails(claim(wrong,'impostor'));
+  await assertSucceeds(claim(subscriber,'ca'));
+  await assertFails(updateDoc(x(o,'subscriptionActivation',key),{authorizedEmail:'impostor@example.test'}));
 });

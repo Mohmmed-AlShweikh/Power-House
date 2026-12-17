@@ -299,6 +299,10 @@ class CycleStatementScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final owner = ref.watch(authProvider).profile?.role == UserRole.admin;
     final payments = ref.watch(cyclePaymentsProvider);
+    final compactAction = TextButton.styleFrom(
+      minimumSize: const Size.square(PortalTokens.target),
+      padding: const EdgeInsets.symmetric(horizontal: PortalTokens.sm),
+    );
     return Scaffold(
         appBar: AppBar(title: const Text('كشف حساب الجولات')),
         body: ListView(padding: PortalTokens.pagePadding, children: [
@@ -318,12 +322,13 @@ class CycleStatementScreen extends ConsumerWidget {
                           docs.map((d) => CycleBill(d.id, d.data())),
                         ), 2)}',
                   ),
+                  const SizedBox(height: PortalTokens.sm),
                   for (final d in docs)
                     Builder(builder: (context) {
                       final bill = CycleBill(d.id, d.data()),
                           snap = bill.snapshot,
                           settings = BillingSettings.fromMap(snap['settings']);
-                      return PortalPanel(
+                      return _StatementPanel(
                           child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
@@ -335,9 +340,11 @@ class CycleStatementScreen extends ConsumerWidget {
                                 style:
                                     Theme.of(context).textTheme.headlineMedium),
                             PortalLabelValue(
-                                label: 'السابقة / الحالية',
-                                value:
-                                    '${formatFixed(snap['previousMilli'], 3)} / ${formatFixed(snap['currentMilli'], 3)}'),
+                                label: 'القراءة السابقة',
+                                value: formatFixed(snap['previousMilli'], 3)),
+                            PortalLabelValue(
+                                label: 'القراءة الحالية',
+                                value: formatFixed(snap['currentMilli'], 3)),
                             PortalLabelValue(
                                 label: 'الاستهلاك (${settings.unitName})',
                                 value: formatFixed(snap['differenceMilli'], 3)),
@@ -358,36 +365,44 @@ class CycleStatementScreen extends ConsumerWidget {
                                 label: 'المدفوع / المتبقي',
                                 value:
                                     '₪${formatFixed(bill.paid, 2)} / ₪${formatFixed(bill.outstanding, 2)}'),
-                            if (bill.outstanding > 0 &&
-                                d.data()['pendingPaymentId'] == '')
-                              TextButton(
-                                  onPressed: () =>
-                                      pay(context, ref, bill, owner),
-                                  child: const Text('تسجيل دفعة')),
-                            if (owner)
-                              TextButton(
-                                  onPressed: () async {
-                                    final v = await featureForm(
-                                        context, 'تصحيح موثق بعد الإغلاق', {
-                                      'القراءة الحالية المصححة': '',
-                                      'سبب التصحيح': ''
-                                    }, numeric: {
-                                      'القراءة الحالية المصححة'
-                                    });
-                                    if (v != null && context.mounted) {
-                                      await featureAction(
-                                          context,
-                                          () => ref
-                                              .read(roundsRepositoryProvider)
-                                              .correct(
-                                                  d.id,
-                                                  parseFixed(
-                                                      v['القراءة الحالية المصححة']!,
-                                                      3),
-                                                  v['سبب التصحيح']!));
-                                    }
-                                  },
-                                  child: const Text('تصحيح القراءة'))
+                            const SizedBox(height: PortalTokens.sm),
+                            Wrap(
+                              spacing: PortalTokens.sm,
+                              children: [
+                                if (bill.outstanding > 0 &&
+                                    d.data()['pendingPaymentId'] == '')
+                                  TextButton(
+                                      style: compactAction,
+                                      onPressed: () =>
+                                          pay(context, ref, bill, owner),
+                                      child: const Text('تسجيل دفعة')),
+                                if (owner)
+                                  TextButton(
+                                      style: compactAction,
+                                      onPressed: () async {
+                                        final v = await featureForm(
+                                            context, 'تصحيح موثق بعد الإغلاق', {
+                                          'القراءة الحالية المصححة': '',
+                                          'سبب التصحيح': ''
+                                        }, numeric: {
+                                          'القراءة الحالية المصححة'
+                                        });
+                                        if (v != null && context.mounted) {
+                                          await featureAction(
+                                              context,
+                                              () => ref
+                                                  .read(roundsRepositoryProvider)
+                                                  .correct(
+                                                      d.id,
+                                                      parseFixed(
+                                                          v['القراءة الحالية المصححة']!,
+                                                          3),
+                                                      v['سبب التصحيح']!));
+                                        }
+                                      },
+                                      child: const Text('تصحيح القراءة')),
+                              ],
+                            ),
                           ]));
                     })
                 ]);
@@ -399,7 +414,7 @@ class CycleStatementScreen extends ConsumerWidget {
               builder: (s) => Column(children: [
                     for (final d in s.docs.where(
                         (d) => billId == null || d.data()['billId'] == billId))
-                      PortalPanel(
+                      _StatementPanel(
                           child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
@@ -504,6 +519,16 @@ class CycleStatementScreen extends ConsumerWidget {
               ownerEntry: owner));
     }
   }
+}
+
+class _StatementPanel extends StatelessWidget {
+  const _StatementPanel({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+      padding: const EdgeInsets.only(bottom: PortalTokens.md),
+      child: PortalPanel(child: child));
 }
 
 class OwnerCycleInvoiceTile extends StatelessWidget {

@@ -57,4 +57,49 @@ void main() {
       await update('00١٢1', 4, '00121');
     },
   );
+
+  testWidgets(
+    'Android price focus allows replacing a value or tapping to edit inside it',
+    (tester) async {
+      final value = TextEditingController(text: '123.45');
+      addTearDown(value.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Directionality(
+            textDirection: TextDirection.rtl,
+            child: Scaffold(
+              body: PortalNumericField(
+                controller: value,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                selectAllOnFocus: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byType(TextField));
+      await tester.pumpAndSettle();
+      expect(
+          value.selection, const TextSelection(baseOffset: 0, extentOffset: 6));
+
+      final render = tester
+          .state<EditableTextState>(find.byType(EditableText))
+          .renderEditable;
+      final middle = render.getLocalRectForCaret(const TextPosition(offset: 2));
+      await tester.tapAt(render.localToGlobal(middle.center));
+      await tester.pumpAndSettle();
+      expect(value.selection, const TextSelection.collapsed(offset: 2));
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: '12٤3.45',
+          selection: TextSelection.collapsed(offset: 3),
+        ),
+      );
+      await tester.pump();
+      expect(value.text, '1243.45');
+      expect(value.selection, const TextSelection.collapsed(offset: 3));
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
 }

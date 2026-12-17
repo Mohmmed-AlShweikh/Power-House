@@ -1,29 +1,28 @@
-# Private subscription number activation
+# Subscriber activation
 
-New subscribers confirm their email, choose their generator through the existing
-setup, then enter **one field**, `رقم الاشتراك`. Phone contact is optional for
-subscribers and does not participate in activation. If the owner has not imported
-a matching eligible record, the account remains pending and can retry without a
-new signup. Existing links and older accounts keep their current access.
+The subscriber confirms their sign-in email, chooses their generator, and enters
+one field: **رقم الاشتراك**. No SMS, activation code, or phone number is required.
+Numeric identifiers have no fixed width: `002`, `1000`, and `103212` are
+distinct valid examples. Keep the Excel column stored as text to preserve initial
+zeros. Arabic-Indic digits are normalized without dropping zeros.
 
-Use private, randomly issued identifiers in the existing subscription-number
-column: at least 16 mixed letters/digits, 18 letters, or 20 digits (hyphens
-are accepted but do not count toward this length). Give each identifier only to that subscriber. Case does not affect the
-match; short numbers such as `001` still import for billing but cannot grant an
-account access to anyone's data. Never reuse IDs visible on old stickers or ones
-shared with anyone besides the subscriber.
+## Enable a previously imported numeric identifier
 
-Fresh Excel imports prepare eligible numbers automatically. The owner can prepare
-eligible older imported rows under **المشتركون → تهيئة أرقام الاشتراك الخاصة**
-between rounds, after verifying the numbers are still private. This prepares the rows, not links
-to a person. Linked private identifiers cannot be changed by an ordinary edit.
+1. The generator owner opens **المشتركون** and locates the existing record.
+2. Open its menu, choose **تحديد بريد التفعيل**, and enter the email address
+   the subscriber will verify on sign-up. Do not enter an address you do not
+   know belongs to the intended subscriber. No need to import the Excel file again.
+3. The subscriber verifies that address and enters their original number.
+   If the address or number does not match, activation stays pending and can be
+   retried without re-registering. The linking operation is one-time and atomic.
 
-Firestore claims are one-time, atomic and scoped to the selected generator;
-they are not written by a cloud function. QR labels print only the name and
-unchanged opaque QR; reader lookups do not expose private numbers on new records.
-Published historic invoices and payment records are visible immediately to the
-linked account without rewriting past financial records.
+Firestore checks the verified email claim, the selected generator, and the
+unlinked subscriber record before granting access. A short number itself does
+not authorize anyone to view a subscriber's data, even after email verification
+with an unrelated address. The authorized email isn't published in worker views
+or a searchable directory. New access does not rewrite historic financial data.
 
-Deploy rules/indexes **only to a test project** when ready to test a local APK.
-This branch does not deploy Firebase, add server functions, send any SMS or
-build an APK. On-device save, print, and scan are tested separately on Android.
+Previously linked accounts are unchanged. Existing high-entropy private
+identifiers prepared on the earlier branch remain claimable as legacy values.
+The previously disclosed short numbers do not become credentials. QR labels
+continue to contain only the subscriber's name and opaque meter QR payload.

@@ -6,6 +6,9 @@ import '../../services/contact_fields.dart';
 String canonicalSubscriptionNumber(String input) =>
     normalizeDigits(input).trim().toUpperCase();
 
+bool numericSubscriptionNumber(String input) =>
+    RegExp(r'^[0-9]{1,80}$').hasMatch(canonicalSubscriptionNumber(input));
+
 bool privateSubscriptionNumber(String input) {
   final code = canonicalSubscriptionNumber(input);
   if (!RegExp(r'^[A-Z0-9-]{16,80}$').hasMatch(code)) return false;

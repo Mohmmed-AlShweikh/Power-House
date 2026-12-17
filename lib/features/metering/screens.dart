@@ -5,6 +5,7 @@ import '../../providers/tenant_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:generator_portal/views/widgets/portal_numeric_field.dart';
 import '../../views/widgets/profile_edit_sheet.dart';
+import '../../views/widgets/portal_button_progress.dart';
 import '../../views/widgets/portal_keyboard.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -21,176 +22,251 @@ import '../billing_shared/widgets.dart';
 import 'models.dart';
 import 'providers.dart';
 
-class MeterStaffScreen extends ConsumerWidget {
+class MeterStaffScreen extends ConsumerStatefulWidget {
   const MeterStaffScreen({super.key});
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
-    appBar: AppBar(title: const Text('عمال قراءة العدادات')),
-    body: ListView(
-      padding: PortalTokens.pagePadding,
-      children: [
-        PortalActionButton(
-          label: 'إنشاء رمز دعوة',
-          onPressed: () async {
-            final input = await featureForm(
-              context,
-              'دعوة عامل',
-              {'الصلاحية بالأيام (0 بلا انتهاء)': '7'},
-              numeric: {'الصلاحية بالأيام (0 بلا انتهاء)'},
-            );
-            if (input == null || !context.mounted) return;
-            await featureAction(context, () async {
-              final days = int.parse(input.values.single);
-              if (days < 0 || days > 366) {
-                throw const FormatException('الصلاحية بين 0 و366 يوماً');
-              }
-              await ref
-                  .read(meteringRepositoryProvider)
-                  .invite(
-                    expiresAt: days == 0
-                        ? 0
-                        : DateTime.now()
-                              .add(Duration(days: days))
-                              .millisecondsSinceEpoch,
-                  );
-            });
-          },
-        ),
-        const PortalSection('الدعوات (تُستخدم مرة واحدة)'),
-        FeatureData(
-          value: ref.watch(meterInvitesProvider),
-          retry: () => ref.invalidate(meterInvitesProvider),
-          builder: (s) => Column(
-            children: [
-              for (final d in s.docs)
-                PortalPanel(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      SelectableText(d.id, textDirection: TextDirection.ltr),
-                      Text(
-                        d.data()['revoked'] == true
-                            ? 'ملغاة'
-                            : d.data()['usedBy'] != ''
-                            ? 'مستخدمة'
-                            : 'متاحة',
-                      ),
-                      if (d.data()['revoked'] == false)
-                        TextButton(
-                          onPressed: () => featureAction(
-                            context,
-                            () => ref
-                                .read(meteringRepositoryProvider)
-                                .revokeInvite(d.id),
+  ConsumerState<MeterStaffScreen> createState() => _MeterStaffScreenState();
+}
+
+class _MeterStaffScreenState extends ConsumerState<MeterStaffScreen> {
+  String? _pending;
+
+  Future<void> _run(
+    String key,
+    Future<void> Function() operation, {
+    required String success,
+    required String path,
+  }) async {
+    if (_pending != null) return;
+    setState(() => _pending = key);
+    try {
+      await featureAction(context, operation,
+          successMessage: success, diagnosticPath: path);
+    } finally {
+      if (mounted) setState(() => _pending = null);
+    }
+  }
+
+  Future<void> _invite() async {
+    const period = 'الصلاحية بالأيام (0 بلا انتهاء)';
+    final input = await featureForm(
+      context,
+      'دعوة عامل',
+      {period: '7'},
+      integers: {period},
+    );
+    if (input == null || !mounted) return;
+    await _run('invite', () async {
+      final days = int.parse(input[period]!);
+      if (days < 0 || days > 366) {
+        throw const FormatException('الصلاحية بين 0 و366 يوماً');
+      }
+      await ref.read(meteringRepositoryProvider).invite(
+            expiresAt: days == 0
+                ? 0
+                : DateTime.now()
+                    .add(Duration(days: days))
+                    .millisecondsSinceEpoch,
+          );
+    }, success: 'تم إنشاء رمز الدعوة', path: 'meterInvites');
+  }
+
+  Future<void> _setActive(String uid, bool active) async {
+    if (!await featureConfirm(context,
+            active ? 'إلغاء صلاحية العامل؟' : 'إرجاع صلاحية العامل؟') ||
+        !mounted) {
+      return;
+    }
+    final repository = ref.read(meteringRepositoryProvider);
+    await _run(
+        'staff/$uid',
+        () => active
+            ? repository.revokeReader(uid)
+            : repository.restoreReader(uid),
+        success: active ? 'تم إلغاء الصلاحية' : 'تم إرجاع الصلاحية',
+        path: 'meterStaff / users');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = _pending == null;
+    final activeSubscribers = ref.watch(billingSubscribersProvider).valueOrNull;
+    final counts = <String, int>{};
+    for (final r in activeSubscribers?.docs ?? []) {
+      final data = r.data();
+      final uid = data['readerUid'];
+      if (data['active'] == true && uid is String) {
+        counts.update(uid, (n) => n + 1, ifAbsent: () => 1);
+      }
+    }
+    return Scaffold(
+      appBar: AppBar(title: const Text('عمال قراءة العدادات')),
+      body: ListView(
+        padding: PortalTokens.pagePadding,
+        children: [
+          ElevatedButton(
+            onPressed: enabled ? _invite : null,
+            child: _pending == 'invite'
+                ? const PortalButtonProgress('جارٍ إنشاء الدعوة…')
+                : const Text('إنشاء رمز دعوة'),
+          ),
+          const PortalSection('الدعوات (تُستخدم مرة واحدة)'),
+          FeatureData(
+            value: ref.watch(meterInvitesProvider),
+            retry: () => ref.invalidate(meterInvitesProvider),
+            builder: (s) => Column(
+              children: [
+                for (final d in s.docs)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: PortalTokens.md),
+                    child: PortalPanel(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SelectableText(d.id,
+                              textDirection: TextDirection.ltr),
+                          Text(
+                            d.data()['revoked'] == true
+                                ? 'ملغاة'
+                                : d.data()['usedBy'] != ''
+                                    ? 'مستخدمة'
+                                    : 'متاحة',
                           ),
-                          child: const Text('إلغاء الدعوة'),
+                          if (d.data()['revoked'] == false)
+                            TextButton(
+                              onPressed: enabled
+                                  ? () => _run(
+                                        'invite/${d.id}',
+                                        () => ref
+                                            .read(meteringRepositoryProvider)
+                                            .revokeInvite(d.id),
+                                        success: 'تم إلغاء الدعوة',
+                                        path: 'meterInvites',
+                                      )
+                                  : null,
+                              child: _pending == 'invite/${d.id}'
+                                  ? const PortalButtonProgress(
+                                      'جارٍ إلغاء الدعوة…')
+                                  : const Text('إلغاء الدعوة'),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const PortalSection('العمال'),
+          TextButton(
+            onPressed: enabled
+                ? () => _run(
+                      'refresh',
+                      () => ref
+                          .read(roundsRepositoryProvider)
+                          .refreshReaderSubscriberViews(),
+                      success: 'تم تحديث قوائم العرض للعمال',
+                      path: 'billingSubscribers / readerSubscriberViews',
+                    )
+                : null,
+            child: _pending == 'refresh'
+                ? const PortalButtonProgress('جارٍ التحديث…')
+                : const Wrap(
+                    spacing: PortalTokens.sm,
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Icon(Icons.sync),
+                      Text('تحديث قوائم العرض للعمال')
+                    ],
+                  ),
+          ),
+          const SizedBox(height: PortalTokens.sm),
+          FeatureData(
+            value: ref.watch(meterStaffProvider),
+            retry: () => ref.invalidate(meterStaffProvider),
+            builder: (s) => s.docs.isEmpty
+                ? const PortalEmptyState(
+                    'لا يوجد عمال؛ أنشئ دعوة وشارك رمزها مع العامل',
+                  )
+                : Column(
+                    children: [
+                      for (final d in s.docs)
+                        Padding(
+                          padding:
+                              const EdgeInsets.only(bottom: PortalTokens.md),
+                          child: PortalPanel(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: const Icon(Icons.badge_outlined),
+                                  title: Text(d.data()['name'] as String? ??
+                                      'عامل قراءة'),
+                                  subtitle: Text(
+                                    '${d.data()['active'] == true ? 'نشط' : 'ملغى'} · '
+                                    '${activeSubscribers == null ? '—' : counts[d.id] ?? 0} مشترك',
+                                  ),
+                                ),
+                                Wrap(
+                                  spacing: PortalTokens.sm,
+                                  runSpacing: PortalTokens.xs,
+                                  children: [
+                                    TextButton(
+                                      onPressed: enabled
+                                          ? () => _setActive(
+                                              d.id, d.data()['active'] == true)
+                                          : null,
+                                      child: _pending == 'staff/${d.id}'
+                                          ? const PortalButtonProgress(
+                                              'جارٍ حفظ الصلاحية…')
+                                          : Text(d.data()['active'] == true
+                                              ? 'إلغاء الصلاحية'
+                                              : 'إرجاع الصلاحية'),
+                                    ),
+                                    if (d.data()['active'] == true)
+                                      TextButton.icon(
+                                        icon: const Icon(
+                                            Icons.group_add_outlined),
+                                        label: const Text('إسناد مشتركين'),
+                                        onPressed: enabled
+                                            ? () async {
+                                                ScaffoldMessenger.of(context)
+                                                    .hideCurrentSnackBar();
+                                                final saved =
+                                                    await Navigator.of(context)
+                                                        .push<bool>(
+                                                            MaterialPageRoute(
+                                                  builder: (_) =>
+                                                      AssignReaderSubscribersScreen(
+                                                          uid: d.id),
+                                                ));
+                                                if (saved == true &&
+                                                    context.mounted) {
+                                                  ScaffoldMessenger.of(context)
+                                                      .showSnackBar(
+                                                    const SnackBar(
+                                                        content: Text(
+                                                            'تم إسناد المشتركين')),
+                                                  );
+                                                }
+                                              }
+                                            : null,
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                     ],
                   ),
-                ),
-            ],
           ),
-        ),
-        const PortalSection('العمال'),
-        TextButton.icon(
-          onPressed: () => featureAction(
-            context,
-            () => ref
-                .read(roundsRepositoryProvider)
-                .refreshReaderSubscriberViews(),
-          ),
-          icon: const Icon(Icons.sync),
-          label: const Text('تحديث قوائم العرض للعمال'),
-        ),
-        FeatureData(
-          value: ref.watch(meterStaffProvider),
-          retry: () => ref.invalidate(meterStaffProvider),
-          builder: (s) => s.docs.isEmpty
-              ? const PortalEmptyState(
-                  'لا يوجد عمال؛ أنشئ دعوة وشارك رمزها مع العامل',
-                )
-              : Column(
-                  children: [
-                    for (final d in s.docs)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: PortalTokens.md),
-                        child: PortalPanel(
-                          child: Column(
-                            children: [
-                              ListTile(
-                                leading: const Icon(Icons.badge_outlined),
-                                title: Text(d.data()['name']),
-                                subtitle: Text(
-                                  '${d.data()['active'] ? 'نشط' : 'ملغى'} · '
-                                  '${ref.watch(billingSubscribersProvider).valueOrNull?.docs.where((r) => r.data()['active'] == true && r.data()['readerUid'] == d.id).length ?? '—'} مشترك',
-                                ),
-                                trailing: TextButton(
-                                  onPressed: () async {
-                                    final active = d.data()['active'] == true;
-                                    if (!await featureConfirm(
-                                          context,
-                                          active
-                                              ? 'إلغاء صلاحية العامل؟'
-                                              : 'إرجاع صلاحية العامل؟',
-                                        ) ||
-                                        !context.mounted) {
-                                      return;
-                                    }
-                                    final repository = ref.read(
-                                      meteringRepositoryProvider,
-                                    );
-                                    await featureAction(
-                                      context,
-                                      () => active
-                                          ? repository.revokeReader(d.id)
-                                          : repository.restoreReader(d.id),
-                                    );
-                                  },
-                                  child: Text(
-                                    d.data()['active'] == true
-                                        ? 'إلغاء الصلاحية'
-                                        : 'إرجاع الصلاحية',
-                                  ),
-                                ),
-                              ),
-                              if (d.data()['active'] == true)
-                                Align(
-                                  alignment: AlignmentDirectional.centerStart,
-                                  child: TextButton.icon(
-                                    icon: const Icon(Icons.group_add_outlined),
-                                    label: const Text('إسناد مشتركين'),
-                                    onPressed: () async {
-                                      final saved = await Navigator.of(context)
-                                          .push<bool>(
-                                            MaterialPageRoute(
-                                              builder: (_) =>
-                                                  AssignReaderSubscribersScreen(
-                                                    uid: d.id,
-                                                  ),
-                                            ),
-                                          );
-                                      if (saved == true && context.mounted) {
-                                        ScaffoldMessenger.of(
-                                          context,
-                                        ).showSnackBar(
-                                          const SnackBar(
-                                            content: Text('تم إسناد المشتركين'),
-                                          ),
-                                        );
-                                      }
-                                    },
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }
 
 /// Accessible only to a verified account that began worker registration.

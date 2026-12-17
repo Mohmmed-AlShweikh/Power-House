@@ -27,6 +27,7 @@ class PortalNumericField extends StatelessWidget {
   final TextInputType? keyboardType;
   final TextStyle? style;
   final bool readOnly, enabled, autofocus, obscureText;
+  final bool? selectAllOnFocus;
   final int? maxLength, maxLines;
   final ValueChanged<String>? onChanged, onSubmitted;
   final TextInputAction? textInputAction;
@@ -41,6 +42,7 @@ class PortalNumericField extends StatelessWidget {
     this.enabled = true,
     this.autofocus = false,
     this.obscureText = false,
+    this.selectAllOnFocus,
     this.maxLength,
     this.maxLines = 1,
     this.onChanged,
@@ -49,10 +51,9 @@ class PortalNumericField extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) {
-    final numeric =
-        keyboardType?.index == TextInputType.number.index ||
+    final numeric = keyboardType?.index == TextInputType.number.index ||
         keyboardType == TextInputType.phone;
-    return TextField(
+    final field = TextField(
       controller: controller,
       decoration: decoration,
       keyboardType: keyboardType,
@@ -69,6 +70,24 @@ class PortalNumericField extends StatelessWidget {
       textDirection: numeric ? TextDirection.ltr : textDirection,
       textAlign: numeric ? TextAlign.right : TextAlign.start,
       inputFormatters: numeric ? const [PortalDigitFormatter()] : null,
+    );
+    final target = controller;
+    if (!numeric || selectAllOnFocus != true || target == null || readOnly) {
+      return field;
+    }
+    // Flutter's TextField.selectAllOnFocus deliberately ignores focus gained
+    // by a touch inside the editor. Select once on focus gain for a prefilled
+    // number, leaving later taps and IME updates free to position the caret.
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (focused) {
+        if (focused && enabled && target.text.isNotEmpty) {
+          target.selection =
+              TextSelection(baseOffset: 0, extentOffset: target.text.length);
+        }
+      },
+      child: field,
     );
   }
 }

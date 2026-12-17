@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../features/billing_settings/models.dart';
 import '../../../models/generator_schedule.dart';
 import '../../../providers/data_provider.dart';
 import '../../../services/firebase_service.dart';
+import '../../../services/operation_errors.dart';
 import '../../../theme/portal_tokens.dart';
 import '../../widgets/generator_schedule_panel.dart';
 import '../../widgets/portal_keyboard.dart';
@@ -52,28 +54,41 @@ class _GeneratorSettingsSheetState
   }
 
   Future<void> save() async {
-    final priceValue = double.tryParse(price.text.trim().replaceAll(',', '.'));
-    if (priceValue == null || !priceValue.isFinite || priceValue <= 0) {
-      setState(() => error = 'أدخل سعرًا صالحًا.');
-      return;
+    if (saving) return;
+    final priceText = price.text.trim().replaceAll(',', '.');
+    final displayedPrice = widget.generator.pricePerKwh.toStringAsFixed(2);
+    final scheduleOnly = scheduleTouched &&
+        double.tryParse(priceText) == double.tryParse(displayedPrice);
+    int? priceAgorot;
+    if (!scheduleOnly) {
+      try {
+        priceAgorot = parseFixed(priceText, 2);
+        if (priceAgorot <= 0 || priceAgorot > 1000000) {
+          throw const FormatException();
+        }
+      } on FormatException {
+        setState(() =>
+            error = 'أدخل سعرًا من 0.01 إلى 10000 وبحد أقصى منزلتين عشريتين.');
+        return;
+      }
     }
+    FocusScope.of(context).unfocus();
     setState(() {
       saving = true;
       error = null;
     });
     try {
       final service = ref.read(firebaseServiceProvider);
-      if (scheduleTouched && priceValue == widget.generator.pricePerKwh) {
+      if (priceAgorot == null) {
         await service.updateOperatingSchedule(schedule);
       } else {
-        await service.updatePricePerKwh(priceValue,
+        await service.updatePricePerKwh(priceAgorot / 100,
             schedule: scheduleTouched ? schedule : null);
       }
       if (mounted) completePortalSave(context, message: 'تم حفظ التعديلات.');
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
-        setState(
-            () => error = 'تعذر الحفظ. تحقق من السعر والاتصال وأعد المحاولة.');
+        setState(() => error = operationMessage(e));
       }
     } finally {
       if (mounted) setState(() => saving = false);
@@ -101,6 +116,8 @@ class _GeneratorSettingsSheetState
           ]),
           PortalNumericField(
             controller: price,
+            enabled: !saving,
+            selectAllOnFocus: true,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: const InputDecoration(labelText: 'السعر الحالي للوحدة'),
           ),
@@ -153,9 +170,22 @@ class _GeneratorSettingsSheetState
           ),
           if (error != null)
             Text(error!, style: TextStyle(color: theme.colorScheme.error)),
+          const SizedBox(height: PortalTokens.sm),
           FilledButton(
             onPressed: saving ? null : save,
-            child: Text(saving ? 'جارٍ الحفظ…' : 'حفظ التعديلات'),
+            child: saving
+                ? const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox.square(
+                        dimension: PortalTokens.lg,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      SizedBox(width: PortalTokens.sm),
+                      Text('جارٍ الحفظ…'),
+                    ],
+                  )
+                : const Text('حفظ التعديلات'),
           ),
         ],
       ),

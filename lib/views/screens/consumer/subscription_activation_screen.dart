@@ -48,10 +48,7 @@ class _SubscriptionActivationScreenState
         case SubscriptionActivationResult.waiting:
           setState(() => waiting = true);
         case SubscriptionActivationResult.notPrivate:
-          setState(
-            () =>
-                error = 'تأكد من نسخ رقم الاشتراك الخاص كاملاً من صاحب المولد.',
-          );
+          setState(() => error = 'أدخل رقم الاشتراك كما يظهر عند صاحب المولد.');
       }
     } catch (_) {
       if (mounted)
@@ -66,19 +63,17 @@ class _SubscriptionActivationScreenState
   @override
   Widget build(BuildContext context) => PortalPage(
     title: waiting ? 'اشتراكك بانتظار التفعيل' : 'تفعيل الاشتراك',
-    subtitle: 'أدخل رقم الاشتراك الخاص الذي استلمته من صاحب المولد.',
+    subtitle: 'أدخل رقم الاشتراك الذي استلمته من صاحب المولد.',
     reserveNavigation: false,
     children: [
       TextField(
         key: const ValueKey('private-subscription-number'),
         controller: number,
         enabled: !busy,
-        keyboardType: TextInputType.visiblePassword,
+        keyboardType: TextInputType.number,
         textDirection: TextDirection.ltr,
-        textCapitalization: TextCapitalization.characters,
         autocorrect: false,
         enableSuggestions: false,
-        obscureText: true,
         decoration: const InputDecoration(labelText: 'رقم الاشتراك'),
         textInputAction: TextInputAction.done,
         onSubmitted: (_) => submit(),
@@ -87,7 +82,7 @@ class _SubscriptionActivationScreenState
       if (waiting)
         const PortalPanel(
           child: Text(
-            'لم يكتمل التفعيل. تأكد من الرقم، أو اطلب من صاحب المولد التأكد من إضافة اشتراكك. لا تحتاج إلى التسجيل من جديد.',
+            'لم يكتمل التفعيل. تأكد من الرقم، أو اطلب من صاحب المولد مطابقة بريد التفعيل مع البريد الذي أكدته. لا تحتاج إلى التسجيل من جديد.',
           ),
         ),
       if (error != null) PortalErrorState(error!),

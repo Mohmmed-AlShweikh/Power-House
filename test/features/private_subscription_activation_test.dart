@@ -45,7 +45,7 @@ void main() {
       final claim = SubscriptionActivationRepository(
         TenantStore(f.db, () => 'c'),
       );
-      expect(await claim.claim('001'), SubscriptionActivationResult.notPrivate);
+      expect(await claim.claim('001'), SubscriptionActivationResult.waiting);
       expect(await claim.claim(code), SubscriptionActivationResult.waiting);
       expect(
         (await f.db.collection('billingLinks').doc('c').get()).exists,
@@ -92,6 +92,43 @@ void main() {
             .data()?['previousMilli'],
         21000,
       );
+    },
+  );
+
+  test(
+    'prepare imported decimal identifiers without changing their leading zeros',
+    () async {
+      final f = BillingFixture();
+      await f.seed();
+      final sid = await f.owner.addSubscriber(
+        name: 'تجريبي',
+        phone: '',
+        address: '',
+        number: '002',
+        startingMilli: 21000,
+        bulkImport: true,
+      );
+      expect(numericSubscriptionNumber('٠٠٢'), isTrue);
+      expect(numericSubscriptionNumber('AB002'), isFalse);
+      expect(numericSubscriptionNumber('1000'), isTrue);
+      expect(numericSubscriptionNumber('103212'), isTrue);
+      expect(
+        subscriptionIndexKey('g', '002'),
+        isNot(subscriptionIndexKey('g', '2')),
+      );
+      await f.owner.prepareNumericSubscription(
+        sid,
+        '  Owner-Verified@Example.Test ',
+      );
+      final key = subscriptionIndexKey('g', '002');
+      final ticket = await f.owner.doc('subscriptionActivation', key).get();
+      expect(ticket.data()?['authorizedEmail'], 'owner-verified@example.test');
+      expect(ticket.data()?['claimedBy'], isEmpty);
+      expect(
+        (await f.owner.doc('billingSubscribers', sid).get()).data()?['number'],
+        '002',
+      );
+      expect((await f.owner.doc('billingLinks', 'c').get()).exists, isFalse);
     },
   );
 

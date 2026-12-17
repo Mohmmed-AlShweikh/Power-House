@@ -48,18 +48,43 @@ class FeatureData<T> extends StatelessWidget {
 }
 
 Future<void> featureAction(
-    BuildContext context, Future<void> Function() action) async {
+  BuildContext context,
+  Future<void> Function() action, {
+  String successMessage = 'تم حفظ العملية',
+  String diagnosticPath = 'billingRounds / meterAssignments',
+}) async {
   try {
     await action();
     if (context.mounted) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('تم حفظ العملية')));
+          .showSnackBar(SnackBar(content: Text(successMessage)));
     }
   } catch (e) {
-    if(context.mounted){
-      final code=e is FirebaseException?e.code:e is StateError?'state-conflict':'validation';
-      if(kDebugMode)debugPrint('portal operation code=$code');
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(operationMessage(e)),action:SnackBarAction(label:'تفاصيل تقنية',onPressed:()=>showDialog<void>(context:context,builder:(c)=>AlertDialog(content:ExpansionTile(title:const Text('تفاصيل تقنية'),children:[SelectableText('code: $code\npath: billingRounds / meterAssignments')]),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('إغلاق'))])))));
+    if (context.mounted) {
+      final code = e is FirebaseException
+          ? e.code
+          : e is StateError
+              ? 'state-conflict'
+              : 'validation';
+      if (kDebugMode) debugPrint('portal operation code=$code');
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(operationMessage(e)),
+          action: SnackBarAction(
+              label: 'تفاصيل تقنية',
+              onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (c) => AlertDialog(
+                          content: ExpansionTile(
+                              title: const Text('تفاصيل تقنية'),
+                              children: [
+                                SelectableText(
+                                    'code: $code\npath: $diagnosticPath')
+                              ]),
+                          actions: [
+                            TextButton(
+                                onPressed: () => Navigator.pop(c),
+                                child: const Text('إغلاق'))
+                          ])))));
     }
   }
 }
@@ -83,18 +108,20 @@ Future<Map<String, String>?> featureForm(
         BuildContext context, String title, Map<String, String> initial,
         {Set<String> numeric = const {},
         Set<String> optional = const {},
+        Set<String> integers = const {},
         Widget Function(Map<String, String>)? preview}) =>
     showPortalFormSheet<Map<String, String>>(
         context: context,
-        builder: (_) => _Fields(title, initial, numeric, optional, preview));
+        builder: (_) =>
+            _Fields(title, initial, numeric, optional, integers, preview));
 
 class _Fields extends StatefulWidget {
   final String title;
   final Map<String, String> initial;
-  final Set<String> numeric, optional;
+  final Set<String> numeric, optional, integers;
   final Widget Function(Map<String, String>)? preview;
-  const _Fields(
-      this.title, this.initial, this.numeric, this.optional, this.preview);
+  const _Fields(this.title, this.initial, this.numeric, this.optional,
+      this.integers, this.preview);
   @override
   State<_Fields> createState() => _FieldsState();
 }
@@ -134,10 +161,15 @@ class _FieldsState extends State<_Fields> {
                   padding: const EdgeInsets.only(top: PortalTokens.lg),
                   child: PortalNumericField(
                       controller: e.value,
+                      selectAllOnFocus:
+                          widget.integers.contains(e.key) ? true : null,
                       onChanged: (_) => setState(() {}),
-                      keyboardType: widget.numeric.contains(e.key)
-                          ? const TextInputType.numberWithOptions(decimal: true)
-                          : TextInputType.text,
+                      keyboardType: widget.integers.contains(e.key)
+                          ? TextInputType.number
+                          : widget.numeric.contains(e.key)
+                              ? const TextInputType.numberWithOptions(
+                                  decimal: true)
+                              : TextInputType.text,
                       decoration: InputDecoration(labelText: e.key))),
             if (widget.preview != null)
               Builder(builder: (_) {
@@ -158,6 +190,13 @@ class _FieldsState extends State<_Fields> {
                       !widget.optional.contains(e.key) &&
                       e.value.text.trim().isEmpty)) {
                     setState(() => error = 'أكمل الحقول المطلوبة');
+                    return;
+                  }
+                  if (fields.entries.any((e) =>
+                      widget.integers.contains(e.key) &&
+                      !RegExp(r'^\d{1,9}$').hasMatch(e.value.text.trim()))) {
+                    setState(
+                        () => error = 'أدخل رقماً صحيحاً بدون فاصلة عشرية');
                     return;
                   }
                   if (fields.entries.any((e) =>

@@ -19,6 +19,13 @@ class RoundIssuanceIncomplete extends StateError {
       );
 }
 
+/// Imports and manual creation default to the owner until assigned to a worker.
+bool canAssignUnassignedSubscriber(Map<String, dynamic> account, String? ownerUid) {
+  final reader = account['readerUid'];
+  return account['active'] == true &&
+      (reader == null || reader == '' || (ownerUid != null && reader == ownerUid));
+}
+
 class RoundsRepository {
   static const _billingTimeout = Duration(seconds: 20);
   final TenantStore store;
@@ -112,6 +119,47 @@ class RoundsRepository {
       });
     });
     return id;
+  }
+
+  /// Prepares the existing record for first sign-in. It does not link or
+  /// otherwise modify the subscriber's authentication account.
+  Future<void> prepareNumericSubscription(String sid, String verifiedEmail) async {
+    final a = await owner();
+    final email = verifiedEmail.trim().toLowerCase();
+    if (email.length > 254 ||
+        !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+      throw const FormatException('أدخل بريد المشترك الصحيح');
+    }
+    final member = doc('billingSubscribers', sid);
+    await db.runTransaction((tx) async {
+      final row = (await tx.get(member)).data();
+      final number = row?['number'] as String? ?? '';
+      if (row == null ||
+          row['generatorId'] != a.generatorId ||
+          row['active'] != true ||
+          row['userId'] != '' ||
+          !numericSubscriptionNumber(number)) {
+        throw StateError('هذه الخدمة للأرقام الرقمية النشطة وغير المرتبطة فقط');
+      }
+      final key = subscriptionIndexKey(a.generatorId, number);
+      final ticket = doc('subscriptionActivation', key);
+      final existing = (await tx.get(ticket)).data();
+      if (existing != null &&
+          (existing['subscriberId'] != sid || existing['claimedBy'] != '')) {
+        throw StateError('رقم الاشتراك مستخدم في سجل آخر');
+      }
+      if (existing == null) {
+        tx.set(ticket, {
+          'generatorId': a.generatorId,
+          'subscriberId': sid,
+          'claimedBy': '',
+          'authorizedEmail': email,
+        });
+      } else {
+        tx.update(ticket, {'authorizedEmail': email});
+      }
+      tx.update(member, {'activationKey': key});
+    });
   }
 
   Future<int> activatePrivateImportedNumbers() async {
@@ -428,7 +476,8 @@ class RoundsRepository {
 
   Future<void> assignReader(String sid, String uid) => assignReaderBatch({sid}, uid);
 
-  Future<void> assignReaderBatch(Set<String> ids, String uid) async {
+  Future<void> assignReaderBatch(Set<String> ids, String uid,
+      {bool onlyUnassigned = false}) async {
     final a = await owner();
     if (ids.isEmpty) return;
     if (ids.length > 1000 || uid.isEmpty) {
@@ -458,6 +507,12 @@ class RoundsRepository {
           if (current == null || current['generatorId'] != a.generatorId ||
               current['active'] != true) {
             throw StateError('أحد المشتركين المحددين غير متاح');
+          }
+          if (onlyUnassigned && !canAssignUnassignedSubscriber(current, a.uid)) {
+            // Retrying a completed chunk is safe; never steal another worker's
+            // subscriber if the owner list changed since it was displayed.
+            if (current['readerUid'] == uid) continue;
+            throw StateError('تم إسناد أحد المشتركين لعامل آخر؛ حدّث القائمة وحاول مجدداً');
           }
           if (rid != null) {
             final rowId = '${rid}_$sid';

@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +11,21 @@ import 'package:generator_portal/views/screens/admin/generator_settings_sheet.da
 import 'package:generator_portal/views/widgets/generator_schedule_panel.dart';
 
 import '../support/billing_fixture.dart';
+
+class _ControlledScheduleService extends FirebaseService {
+  _ControlledScheduleService(FirebaseFirestore db)
+      : super.forTesting(db, () => 'o');
+
+  final pending = Completer<void>();
+  int calls = 0;
+
+  @override
+  Future<void> updateOperatingSchedule(GeneratorSchedule schedule) async {
+    calls++;
+    await pending.future;
+    return super.updateOperatingSchedule(schedule);
+  }
+}
 
 void main() {
   test('adjacent hours group without omitting gaps or midnight', () {
@@ -46,10 +64,10 @@ void main() {
     'read-only panel displays periods and distinguishes all-off from unset',
     (tester) async {
       Future<void> display(GeneratorSchedule? schedule) => tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(body: GeneratorSchedulePanel(schedule: schedule)),
-        ),
-      );
+            MaterialApp(
+              home: Scaffold(body: GeneratorSchedulePanel(schedule: schedule)),
+            ),
+          );
       await display(null);
       expect(find.text('جدول التشغيل غير محدد بعد'), findsOneWidget);
       await display(const GeneratorSchedule(0));
@@ -99,12 +117,12 @@ void main() {
           firebaseServiceProvider.overrideWithValue(service),
           generatorProvider.overrideWith(
             (ref) => generator.snapshots().map(
-              (doc) => GeneratorState(
-                schedule: GeneratorSchedule.fromStorage(
-                  doc.data()?['operatingHours'],
+                  (doc) => GeneratorState(
+                    schedule: GeneratorSchedule.fromStorage(
+                      doc.data()?['operatingHours'],
+                    ),
+                  ),
                 ),
-              ),
-            ),
           ),
         ],
         child: MaterialApp(
@@ -124,17 +142,69 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('تعديل'));
     await tester.pumpAndSettle();
-    final hour = find.widgetWithText(FilterChip, '9:00 ص');
-    await tester.ensureVisible(hour);
-    await tester.tap(hour);
-    await tester.pumpAndSettle();
+    for (final label in ['8:00 ص', '9:00 ص', '12:00 منتصف الليل']) {
+      final hour = find.widgetWithText(FilterChip, label);
+      await tester.ensureVisible(hour);
+      await tester.tap(hour);
+      await tester.pumpAndSettle();
+    }
     final save = find.text('حفظ التعديلات');
     await tester.ensureVisible(save);
     await tester.tap(save);
     await tester.pumpAndSettle();
-    expect((await generator.get()).data()!['operatingHours'], 1);
-    expect(find.text('9:00 ص – 10:00 ص'), findsOneWidget);
-    expect(find.text('تشغيل'), findsOneWidget);
-    expect(find.text('توقف'), findsNWidgets(2));
+    expect((await generator.get()).data()!['operatingHours'], 98305);
+    expect(find.text('8:00 ص – 10:00 ص'), findsOneWidget);
+    expect(find.text('12:00 منتصف الليل – 1:00 ص'), findsOneWidget);
+    expect(find.text('تشغيل'), findsNWidgets(2));
+    expect(find.text('توقف'), findsOneWidget);
+  });
+
+  testWidgets('schedule save gives feedback and blocks repeated presses',
+      (tester) async {
+    final fixture = BillingFixture();
+    await fixture.seed();
+    final service = _ControlledScheduleService(fixture.db);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          firebaseServiceProvider.overrideWithValue(service),
+          generatorProvider.overrideWith(
+            (ref) => Stream.value(const GeneratorState()),
+          ),
+        ],
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref, _) => Scaffold(
+              body: TextButton(
+                onPressed: ref.watch(generatorProvider).hasValue
+                    ? () => showGeneratorSettings(context, ref)
+                    : null,
+                child: const Text('تعديل الإعدادات'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('تعديل الإعدادات'));
+    await tester.pumpAndSettle();
+    final hour = find.widgetWithText(FilterChip, '8:00 ص');
+    await tester.ensureVisible(hour);
+    await tester.tap(hour);
+    await tester.pumpAndSettle();
+    final save = find.byType(FilledButton);
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pump();
+    expect(find.text('جارٍ الحفظ…'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
+    await tester.tap(save);
+    expect(service.calls, 1);
+    service.pending.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('تم حفظ التعديلات.'), findsOneWidget);
   });
 }

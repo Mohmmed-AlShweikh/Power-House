@@ -115,12 +115,22 @@ service cloud.firestore {
     function activationKeyShape(key) {
       return key is string && key.matches('^[0-9a-f]{64}$');
     }
+    function canUseActivation(ticket) {
+      let email = ticket.get('authorizedEmail', '');
+      return email != '' ? request.auth.token.email.lower() == email :
+        !get(billingSubscriberPath(ticket.subscriberId)).data.number.matches('^[0-9٠-٩۰-۹]{1,19}$');
+    }
+    function validActivationEmail(data) {
+      return data.authorizedEmail is string && data.authorizedEmail.size() <= 254 &&
+        data.authorizedEmail.matches('^[^@ ]+@[^@ ]+[.][^@ ]+$') &&
+        data.authorizedEmail == data.authorizedEmail.lower();
+    }
     function activationBeforeAndAfter(key, sid, uid) {
       let previous = get(activationPath(key)).data;
       let next = getAfter(activationPath(key)).data;
       return activationKeyShape(key) && previous.generatorId == gid(me()) &&
          previous.subscriberId == sid && previous.claimedBy == '' &&
-         next.claimedBy == uid && next.subscriberId == sid && next.generatorId == gid(me());
+         canUseActivation(previous) && next.claimedBy == uid && next.subscriberId == sid && next.generatorId == gid(me());
     }
     function claimMatchesSubscriber(id, key, uid) {
       let previous = get(billingSubscriberPath(id)).data;
@@ -132,25 +142,44 @@ service cloud.firestore {
     match /subscriptionActivation/{key} {
       allow get: if (owner() && (!exists(activationPath(key)) || same(resource.data))) ||
         (approved() && consumer(me()) && same(resource.data) && resource.data.claimedBy == '' &&
-          get(billingSubscriberPath(resource.data.subscriberId)).data.get('activationKey','') == key &&
+          canUseActivation(resource.data) && get(billingSubscriberPath(resource.data.subscriberId)).data.get('activationKey','') == key &&
           get(billingSubscriberPath(resource.data.subscriberId)).data.userId == '' &&
           get(billingSubscriberPath(resource.data.subscriberId)).data.active == true);
       allow create: if cycleOwner(request.resource.data) && activationKeyShape(key) &&
-        request.resource.data.keys().hasOnly(['generatorId','subscriberId','claimedBy']) &&
+        request.resource.data.keys().hasOnly(['generatorId','subscriberId','claimedBy','authorizedEmail']) &&
+        (request.resource.data.keys().hasAny(['authorizedEmail'])
+          ? validActivationEmail(request.resource.data)
+          : !getAfter(billingSubscriberPath(request.resource.data.subscriberId)).data.number.matches('^[0-9٠-٩۰-۹]{1,19}$')) &&
         request.resource.data.claimedBy == '' &&
         getAfter(billingSubscriberPath(request.resource.data.subscriberId)).data.generatorId == gid(me()) &&
         getAfter(billingSubscriberPath(request.resource.data.subscriberId)).data.get('activationKey','') == key;
+      allow update: if cycleOwner(resource.data) && resource.data.claimedBy == '' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['authorizedEmail']) &&
+        validActivationEmail(request.resource.data) &&
+        getAfter(billingSubscriberPath(resource.data.subscriberId)).data.get('activationKey','') == key &&
+        getAfter(billingSubscriberPath(resource.data.subscriberId)).data.userId == '';
       allow update: if approved() && consumer(me()) && same(resource.data) &&
-        resource.data.claimedBy == '' && request.resource.data.claimedBy == request.auth.uid &&
+        resource.data.claimedBy == '' && canUseActivation(resource.data) &&
+        request.resource.data.claimedBy == request.auth.uid &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedBy']) &&
         !exists(billingLinkPath(request.auth.uid)) &&
         getAfter(billingLinkPath(request.auth.uid)).data.activationKey == key &&
         getAfter(billingLinkPath(request.auth.uid)).data.subscriberId == resource.data.subscriberId &&
         claimMatchesSubscriber(resource.data.subscriberId, key, request.auth.uid);
     }
+    function preparedNumericActivation(sid, key) {
+      let ticket = getAfter(activationPath(key)).data;
+      return activationKeyShape(key) && ticket.generatorId == gid(me()) &&
+        ticket.subscriberId == sid && ticket.claimedBy == '' &&
+        validActivationEmail(ticket);
+    }
     match /billingSubscribers/{id} {
       allow get: if cycleOwner(resource.data) || (owner() && !exists(/databases/$(database)/documents/billingSubscribers/$(id)));
       allow list: if cycleOwner(resource.data);
+      allow update: if cycleOwner(resource.data) && resource.data.active == true &&
+        resource.data.userId == '' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activationKey']) &&
+        preparedNumericActivation(id, request.resource.data.get('activationKey',''));
       allow create, update: if cycleOwner(request.resource.data) && (!exists(/databases/$(database)/documents/billingSubscribers/$(id)) || same(resource.data)) && request.resource.data.keys().hasOnly(['generatorId','name','phone','address','number','previousMilli','averageMilli','recentDifferences','readerUid','userId','active','lastRoundId','linkPending','qrCode','activationKey']) && (!request.resource.data.keys().hasAny(['qrCode']) || request.resource.data.qrCode == 'generator-portal:meter:v1:' + id) && (!exists(/databases/$(database)/documents/billingSubscribers/$(id)) || !resource.data.keys().hasAny(['qrCode']) || request.resource.data.get('qrCode','') == resource.data.qrCode) && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 120 && request.resource.data.phone is string && request.resource.data.phone.size() <= 32 && (!exists(/databases/$(database)/documents/billingSubscribers/$(id)) || resource.data.userId == '' || request.resource.data.phone == resource.data.phone) && request.resource.data.address is string && request.resource.data.address.size() <= 240 && request.resource.data.number is string && request.resource.data.previousMilli is int && request.resource.data.previousMilli >= 0 && request.resource.data.previousMilli <= 1000000000 && request.resource.data.averageMilli is int && request.resource.data.recentDifferences is list && request.resource.data.recentDifferences.size() <= 3 && request.resource.data.readerUid is string && request.resource.data.active is bool && request.resource.data.get('linkPending',false) is bool && (request.resource.data.userId == '' || consumerMember(request.resource.data.userId, gid(me()))) && readerSubscriberViewFollows(id, request.resource.data) &&
         (request.resource.data.get('activationKey','') == '' ||
           (activationKeyShape(request.resource.data.activationKey) &&

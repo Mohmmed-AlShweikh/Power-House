@@ -8,6 +8,7 @@ import '../../services/firebase_service.dart';
 import '../../theme/portal_tokens.dart';
 import '../../views/screens/admin/subscriber_details_screen.dart';
 import '../../views/widgets/portal_components.dart';
+import '../../views/widgets/portal_button_progress.dart';
 import '../../views/widgets/portal_number.dart';
 import '../../views/widgets/portal_reason_dialog.dart';
 import '../billing_settings/models.dart';
@@ -15,7 +16,10 @@ import '../billing_shared/widgets.dart';
 import '../metering/models.dart';
 import '../metering/providers.dart';
 import 'providers.dart';
+import 'repository.dart';
 import 'selectors.dart';
+import 'subscription_number.dart';
+import 'subscriber_activation_email_sheet.dart';
 
 typedef SubscriberMeter = ({String id, Map<String, dynamic> data});
 
@@ -31,10 +35,12 @@ class OwnerSubscribersTab extends ConsumerStatefulWidget {
 class _OwnerSubscribersTabState extends ConsumerState<OwnerSubscribersTab> {
   final selected = <String>{};
   String search = '';
+  bool assigning = false;
 
   @override
   Widget build(BuildContext context) {
-    final hasAuth = ref.watch(authProvider.select((a) => a.user != null));
+    final ownerUid = ref.watch(authProvider.select((a) => a.user?.uid));
+    final hasAuth = ownerUid != null;
     final meters = hasAuth ? ref.watch(billingSubscribersProvider) : null;
     final accounts = ref.watch(subscribersProvider);
     final workers =
@@ -60,6 +66,12 @@ class _OwnerSubscribersTabState extends ConsumerState<OwnerSubscribersTab> {
     for (final person in people.values) {
       rows.add((meter: null, person: person, name: person.name));
     }
+    final availableIds = {
+      for (final row in rows)
+        if (row.meter case final meter?)
+          if (canAssignUnassignedSubscriber(meter.data, ownerUid)) meter.id,
+    };
+    final selection = selected.intersection(availableIds);
     rows.sort((a, b) => a.name.compareTo(b.name));
     final visible = rows
         .where(
@@ -78,31 +90,32 @@ class _OwnerSubscribersTabState extends ConsumerState<OwnerSubscribersTab> {
         .toList();
     return Column(
       children: [
-      if (hasAuth)
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: TextButton.icon(
-            icon: const Icon(Icons.verified_user_outlined),
-            label: const Text('تهيئة أرقام الاشتراك الخاصة'),
-            onPressed: () async {
-              if (!await featureConfirm(context,
-                  'هيّئ الأرقام المستوردة سابقاً فقط إذا بقيت خاصة ولم تُطبع أو تُشارك مع غير أصحابها.') ||
-                  !context.mounted) return;
-              final repo = ref.read(roundsRepositoryProvider);
-              try {
-                final count = await repo.activatePrivateImportedNumbers();
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                    content: Text('تمت تهيئة $count اشتراك. الأرقام غير الآمنة لم تُفعّل.'),
-                  ));
+        if (hasAuth)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              icon: const Icon(Icons.verified_user_outlined),
+              label: const Text('تهيئة أرقام الاشتراك الخاصة'),
+              onPressed: () async {
+                if (!await featureConfirm(context,
+                        'هيّئ الأرقام المستوردة سابقاً فقط إذا بقيت خاصة ولم تُطبع أو تُشارك مع غير أصحابها.') ||
+                    !context.mounted) return;
+                final repo = ref.read(roundsRepositoryProvider);
+                try {
+                  final count = await repo.activatePrivateImportedNumbers();
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                      content: Text(
+                          'تمت تهيئة $count اشتراك. الأرقام غير الآمنة لم تُفعّل.'),
+                    ));
+                  }
+                } catch (error) {
+                  if (context.mounted)
+                    await featureAction(context, () async => throw error);
                 }
-              } catch (error) {
-                if (context.mounted) await featureAction(context, () async => throw error);
-              }
-            },
+              },
+            ),
           ),
-        ),
-
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: TextField(
@@ -113,7 +126,7 @@ class _OwnerSubscribersTabState extends ConsumerState<OwnerSubscribersTab> {
             ),
           ),
         ),
-        if (selected.isNotEmpty)
+        if (selection.isNotEmpty || assigning)
           Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: PortalTokens.gutter,
@@ -121,23 +134,37 @@ class _OwnerSubscribersTabState extends ConsumerState<OwnerSubscribersTab> {
             child: Wrap(
               spacing: PortalTokens.sm,
               children: [
-                FilledButton.tonalIcon(
-                  onPressed: () async {
-                    final reader = await chooseReader(context);
-                    if (reader == null || !context.mounted) return;
-                    final ids = Set<String>.from(selected);
-                    await featureAction(context, () async {
-                      await ref
-                          .read(roundsRepositoryProvider)
-                          .assignReaderBatch(ids, reader);
-                      if (mounted) setState(() => selected.removeAll(ids));
-                    });
-                  },
-                  icon: const Icon(Icons.badge_outlined),
-                  label: Text('إسناد المحددين (${selected.length})'),
+                FilledButton.tonal(
+                  onPressed: assigning
+                      ? null
+                      : () async {
+                          setState(() => assigning = true);
+                          try {
+                            final reader = await chooseReader(context,
+                                includeOwner: false);
+                            if (reader == null || !context.mounted) return;
+                            await featureAction(context, () async {
+                              await ref
+                                  .read(roundsRepositoryProvider)
+                                  .assignReaderBatch(selection, reader,
+                                      onlyUnassigned: true);
+                              if (mounted) {
+                                setState(() => selected.removeAll(selection));
+                              }
+                            },
+                                successMessage: 'تم إسناد المشتركين',
+                                diagnosticPath:
+                                    'billingSubscribers / readerSubscriberViews / meterAssignments');
+                          } finally {
+                            if (mounted) setState(() => assigning = false);
+                          }
+                        },
+                  child: assigning
+                      ? const PortalButtonProgress('جارٍ الإسناد…')
+                      : Text('إسناد المحددين (${selection.length})'),
                 ),
                 TextButton(
-                  onPressed: () => setState(selected.clear),
+                  onPressed: assigning ? null : () => setState(selected.clear),
                   child: const Text('إلغاء التحديد'),
                 ),
               ],
@@ -187,8 +214,10 @@ class _OwnerSubscribersTabState extends ConsumerState<OwnerSubscribersTab> {
                         meter: meter,
                         person: row.person,
                         workerName: names[meter?.data['readerUid']],
-                        selected: meter != null && selected.contains(meter.id),
-                        onSelect: meter == null
+                        selected: meter != null && selection.contains(meter.id),
+                        onSelect: meter == null ||
+                                assigning ||
+                                !availableIds.contains(meter.id)
                             ? null
                             : (checked) => setState(() {
                                   if (checked) {
@@ -227,14 +256,19 @@ class _AssignReaderSubscribersState
   @override
   Widget build(BuildContext context) {
     final value = ref.watch(billingSubscribersProvider);
-    final rows = value.valueOrNull?.docs.where((d) {
-          final data = d.data();
-          return data['active'] == true &&
-              ('${data['name']} ${data['number']}').toLowerCase().contains(
-                    search,
-                  );
-        }).toList() ??
+    final ownerUid = ref.watch(authProvider.select((a) => a.user?.uid));
+    final eligible = value.valueOrNull?.docs
+            .where((doc) => canAssignUnassignedSubscriber(doc.data(), ownerUid))
+            .toList() ??
         [];
+    final selection =
+        selected.intersection(eligible.map((row) => row.id).toSet());
+    final rows = eligible.where((row) {
+      final data = row.data();
+      return ('${data['name']} ${data['number']}')
+          .toLowerCase()
+          .contains(search);
+    }).toList();
     rows.sort(
       (a, b) => ('${a.data()['name']}').compareTo('${b.data()['name']}'),
     );
@@ -245,6 +279,7 @@ class _AssignReaderSubscribersState
         child: Column(
           children: [
             TextField(
+              enabled: !saving,
               onChanged: (v) => setState(() => search = v.trim().toLowerCase()),
               decoration: const InputDecoration(
                 prefixIcon: Icon(Icons.search),
@@ -275,14 +310,16 @@ class _AssignReaderSubscribersState
                   : value.hasError
                       ? const PortalErrorState('تعذّر تحميل المشتركين')
                       : rows.isEmpty
-                          ? const PortalEmptyState('لا يوجد مشتركون مطابقون')
+                          ? PortalEmptyState(eligible.isEmpty
+                              ? 'لا يوجد مشتركون غير مسندين'
+                              : 'لا يوجد مشتركون مطابقون')
                           : ListView.builder(
                               itemCount: rows.length,
                               itemBuilder: (_, i) {
                                 final r = rows[i];
                                 final d = r.data();
                                 return CheckboxListTile(
-                                  value: selected.contains(r.id),
+                                  value: selection.contains(r.id),
                                   onChanged: saving
                                       ? null
                                       : (checked) => setState(() {
@@ -293,9 +330,7 @@ class _AssignReaderSubscribersState
                                             }
                                           }),
                                   title: Text(d['name'] as String),
-                                  subtitle: Text(
-                                    '${d['number']}${d['readerUid'] == widget.uid ? ' · مسند لهذا العامل' : ''}',
-                                  ),
+                                  subtitle: Text('${d['number']}'),
                                 );
                               },
                             ),
@@ -303,7 +338,7 @@ class _AssignReaderSubscribersState
             SafeArea(
               top: false,
               child: FilledButton(
-                onPressed: saving || selected.isEmpty
+                onPressed: saving || selection.isEmpty
                     ? null
                     : () async {
                         setState(() => saving = true);
@@ -311,26 +346,30 @@ class _AssignReaderSubscribersState
                           await ref
                               .read(roundsRepositoryProvider)
                               .assignReaderBatch(
-                                Set<String>.from(selected),
+                                selection,
                                 widget.uid,
+                                onlyUnassigned: true,
                               );
-                          if (context.mounted) Navigator.pop(context, true);
+                          if (context.mounted &&
+                              ModalRoute.of(context)?.isCurrent == true) {
+                            Navigator.pop(context, true);
+                          }
                         } catch (error) {
                           if (context.mounted) {
                             await featureAction(
                               context,
                               () async => throw error,
+                              diagnosticPath:
+                                  'billingSubscribers / readerSubscriberViews / meterAssignments',
                             );
                           }
                         } finally {
                           if (mounted) setState(() => saving = false);
                         }
                       },
-                child: Text(
-                  saving
-                      ? 'جارٍ الإسناد…'
-                      : 'إسناد المحددين (${selected.length})',
-                ),
+                child: saving
+                    ? const PortalButtonProgress('جارٍ الإسناد…')
+                    : Text('إسناد المحددين (${selection.length})'),
               ),
             ),
           ],
@@ -397,6 +436,12 @@ class _OwnerSubscriberCard extends ConsumerWidget {
                       value: 'reader',
                       child: Text('إسناد قارئ'),
                     ),
+                    if (!linked && d?['active'] == true &&
+                        numericSubscriptionNumber('${d?['number'] ?? ''}'))
+                      const PopupMenuItem(
+                        value: 'activation-email',
+                        child: Text('تحديد بريد التفعيل'),
+                      ),
                   ],
                   const PopupMenuItem(value: 'edit', child: Text('تعديل')),
                   if (profile != null) ...[
@@ -495,6 +540,19 @@ class _OwnerSubscriberCard extends ConsumerWidget {
               context,
               () =>
                   ref.read(roundsRepositoryProvider).assignReader(row.id, uid));
+        }
+      case 'activation-email':
+        if (row == null) return;
+        final repo = ref.read(roundsRepositoryProvider);
+        final saved = await showSubscriberActivationEmailSheet(
+          context,
+          subscriberName: name,
+          save: (email) => repo.prepareNumericSubscription(row.id, email),
+        );
+        if (saved == true && context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('تم حفظ بريد التفعيل')),
+          );
         }
       case 'edit':
         final canEditPhone =
