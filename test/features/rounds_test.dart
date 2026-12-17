@@ -1,7 +1,29 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:generator_portal/features/billing_settings/models.dart';
 import '../support/billing_fixture.dart';
 
 void main() {
+  test('1.5 kWh at ₪30 bills ₪45 while saving actual 0.5 kWh', () async {
+    final f = BillingFixture();
+    await f.seed();
+    await f.db.collection('billingSettings').doc('g').set(
+      const BillingSettings(priceAgorot: 3000, minimumUnitsMilli: 1500).toMap(),
+    );
+    final sid = await f.owner.addSubscriber(
+      name: 'اختبار', phone: '', address: '', number: '001', startingMilli: 1000,
+    );
+    final round = await f.owner.openRound(DateTime.utc(2026, 12, 17));
+    await f.owner.ownerReading(round, sid, 1500);
+    await f.owner.closeRound(round);
+    final id = '${round}_$sid';
+    final bill = (await f.db.collection('cycleBills').doc(id).get()).data()!;
+    final reading = (await f.db.collection('meterReadings').doc(id).get()).data()!;
+    expect(bill['amountAgorot'], 4500);
+    expect(bill['snapshot']['minimumApplied'], true);
+    expect(bill['snapshot']['differenceMilli'], 500);
+    expect(reading['currentMilli'] - reading['previousMilli'], 500);
+  });
+
   test(
       'round close is resumable/idempotent, frozen invoice and partial payments exact',
       () async {

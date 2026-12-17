@@ -262,7 +262,7 @@ service cloud.firestore {
     }
     function paymentValid(data) {
       let bill=get(/databases/$(database)/documents/cycleBills/$(data.billId)).data;
-      return data.keys().hasOnly(['generatorId','billId','subscriberId','userId','roundId','amountAgorot','date','reference','method','status','sequence','submittedAt']) && data.generatorId == bill.generatorId && (data.userId == bill.userId || (bill.userId == '' && data.userId == request.auth.uid && ownsActivatedSubscriber(bill))) && data.subscriberId == bill.subscriberId && data.roundId == bill.roundId && data.status == 'pending' && data.sequence is int && data.sequence == bill.paymentSequence + 1 && data.amountAgorot is int && data.amountAgorot > 0 && data.amountAgorot <= bill.amountAgorot-bill.paidAgorot && data.date is int && data.date >= 946684800000 && data.date <= request.time.toMillis()+86400000 && data.reference is string && data.reference.size() > 0 && data.reference.size() <= 80 && data.method in ['cash','bank','wallet','other'] && data.submittedAt == request.time && bill.pendingPaymentId == '';
+      return data.keys().hasOnly(['generatorId','billId','subscriberId','userId','roundId','amountAgorot','date','reference','method','status','sequence','submittedAt']) && data.generatorId == bill.generatorId && (data.userId == bill.userId || (bill.userId == '' && data.userId == request.auth.uid && ownsActivatedSubscriber(bill))) && data.subscriberId == bill.subscriberId && data.roundId == bill.roundId && data.status == 'pending' && data.sequence is int && data.sequence == bill.paymentSequence + 1 && data.amountAgorot is int && data.amountAgorot > 0 && data.amountAgorot <= bill.amountAgorot-bill.paidAgorot && data.date is int && data.date >= 946684800000 && data.date <= request.time.toMillis()+86400000 && data.reference is string && data.reference.size() > 0 && data.reference.size() <= 80 && data.method in ['cash','bank','wallet','other','jawwalPay','bankOfPalestine'] && data.submittedAt == request.time && bill.pendingPaymentId == '';
     }
     match /cyclePayments/{id} {
       allow read: if cycleOwner(resource.data) || cycleOwn(resource.data);
@@ -360,8 +360,12 @@ service cloud.firestore {
         (row.averageMilli == 0 || data.currentMilli - data.previousMilli <= row.averageMilli * 3 || data.confirmedJump);
     }
     function linkedMeterReading(data) {
-      let link = get(/databases/$(database)/documents/billingLinks/$(request.auth.uid)).data;
-      return link.generatorId == gid(me()) && same(data) && data.subscriberId == link.subscriberId;
+      let link = get(billingLinkPath(request.auth.uid)).data;
+      let subscriber = get(billingSubscriberPath(link.subscriberId)).data;
+      return same(data) && link.generatorId == gid(me()) && data.subscriberId == link.subscriberId &&
+        subscriber.generatorId == link.generatorId && subscriber.active == true &&
+        subscriber.userId == request.auth.uid &&
+        subscriber.get('activationKey','') == link.get('activationKey','');
     }
     match /meterReadings/{id} {
       allow get: if (owner() && same(get(/databases/$(database)/documents/meterAssignments/$(id)).data)) || (reader() && assigned(get(/databases/$(database)/documents/meterAssignments/$(id)).data,id)) || (approved() && consumer(me()) && linkedMeterReading(resource.data));
@@ -482,7 +486,7 @@ service cloud.firestore {
         payment.amountMinor is int && payment.amountMinor > 0 && payment.amountMinor == bill.amount * 100 &&
         validEpoch(payment.date) && payment.date >= 946684800000 && payment.date <= request.time.toMillis()+86400000 &&
         payment.reference is string && payment.reference.size()>0 && payment.reference.size()<=80 &&
-        payment.method in ['cash','bank','wallet','other'] && validEpoch(payment.submittedAt) && payment.version is int && payment.version>0;
+        payment.method in ['cash','bank','wallet','other','jawwalPay','bankOfPalestine'] && validEpoch(payment.submittedAt) && payment.version is int && payment.version>0;
     }
     function validBillingSnapshot(data) {
       return !data.keys().hasAny(['amountAgorot','billingSnapshot']) ||
@@ -547,7 +551,36 @@ service cloud.firestore {
         request.resource.data.dailyUsage >= 0);
       allow delete: if superAdmin();
     }
+    function cyclePaymentNotice(id, data) {
+      let path = /databases/$(database)/documents/cyclePayments/$(data.sourceId);
+      let payment = getAfter(path).data;
+      return id == 'cycle_payment_' + data.sourceId && !exists(path) &&
+        payment.status == 'pending' && payment.userId == request.auth.uid &&
+        payment.generatorId == gid(me()) && payment.submittedAt == request.time;
+    }
+    function legacyPaymentNotice(id, data) {
+      let path = /databases/$(database)/documents/bills/$(data.sourceId);
+      let before = get(path).data;
+      let after = getAfter(path).data;
+      return data.legacyVersion is int &&
+        id == 'legacy_payment_' + data.sourceId + '_' + string(data.legacyVersion) &&
+        before.userId == request.auth.uid && before.generatorId == gid(me()) &&
+        before.status in ['pending','rejected'] && after.status == 'pendingReview' &&
+        after.payment.version == data.legacyVersion &&
+        after.payment.version == before.get('payment',{}).get('version',0) + 1;
+    }
+    function validPaymentNotice(id, data) {
+      return approved() && consumer(me()) && newTenant(data) &&
+        data.keys().hasOnly(['generatorId','userId','sourceId','legacyVersion','title','body','type','read','createdAt']) &&
+        data.type == 'paymentSubmitted' && data.read == false &&
+        validEpoch(data.createdAt) && data.sourceId is string &&
+        data.title == 'دفعة جديدة بانتظار المراجعة' &&
+        data.body == 'راجع الدفعة من صفحة الفواتير.' &&
+        data.userId == get(genPath(gid(me()))).data.ownerUid &&
+        (data.keys().hasAny(['legacyVersion']) ? legacyPaymentNotice(id,data) : cyclePaymentNotice(id,data));
+    }
     match /alerts/{id} {
+      allow create: if validPaymentNotice(id, request.resource.data);
       allow read: if superAdmin() || (signed() && same(resource.data) && resource.data.userId == request.auth.uid);
       allow create: if superAdmin() || (signed() && newTenant(request.resource.data) &&
         request.resource.data.keys().hasOnly(['generatorId', 'userId', 'title', 'body', 'type', 'read', 'createdAt']) &&

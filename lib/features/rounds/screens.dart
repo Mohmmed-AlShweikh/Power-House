@@ -9,6 +9,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../providers/auth_provider.dart';
 import '../../models/user_model.dart';
+import '../../models/payment_model.dart';
+import '../../views/widgets/payment_form.dart';
+import '../../views/widgets/portal_keyboard.dart';
 import '../../theme/portal_tokens.dart';
 import '../../views/widgets/portal_components.dart';
 import '../../views/widgets/portal_number.dart';
@@ -436,13 +439,8 @@ class CycleStatementScreen extends ConsumerWidget {
                                     .substring(0, 10)),
                             PortalLabelValue(
                                 label: 'الطريقة',
-                                value: ({
-                                      'cash': 'نقدي',
-                                      'bank': 'تحويل',
-                                      'wallet': 'محفظة',
-                                      'other': 'أخرى'
-                                    }[d.data()['method']] ??
-                                    '')),
+                                value: paymentMethods[d.data()['method']] ??
+                                    'غير محددة'),
                             if (d.data()['reason'] != null)
                               Text(d.data()['reason']),
                             if (owner && d.data()['status'] == 'approved')
@@ -491,33 +489,22 @@ class CycleStatementScreen extends ConsumerWidget {
 
   Future<void> pay(
       BuildContext context, WidgetRef ref, CycleBill b, bool owner) async {
-    final v = await featureForm(context, 'تسجيل دفعة للمراجعة', {
-      'المبلغ (₪)': formatFixed(b.outstanding, 2),
-      'تاريخ الدفع (سنة-شهر-يوم)':
-          DateTime.now().toIso8601String().substring(0, 10),
-      'الرقم المرجعي': '',
-      'طريقة الدفع (نقدي/تحويل/محفظة/أخرى)': 'نقدي'
-    }, numeric: {
-      'المبلغ (₪)'
-    });
-    if (v != null && context.mounted) {
-      await featureAction(
-          context,
-          () => ref.read(roundsRepositoryProvider).submitPayment(b.id,
-              amount: positiveMoney(v['المبلغ (₪)']!),
-              date:
-                  DateTime.parse('${v['تاريخ الدفع (سنة-شهر-يوم)']}T00:00:00Z')
-                      .millisecondsSinceEpoch,
-              reference: v['الرقم المرجعي']!,
-              method: ({
-                    'نقدي': 'cash',
-                    'تحويل': 'bank',
-                    'محفظة': 'wallet',
-                    'أخرى': 'other'
-                  }[v['طريقة الدفع (نقدي/تحويل/محفظة/أخرى)']] ??
-                  ''),
-              ownerEntry: owner));
-    }
+    final repository = ref.read(roundsRepositoryProvider);
+    await showPortalFormSheet<bool>(
+      context: context,
+      builder: (_) => PaymentEntryForm(
+        outstanding: b.outstanding,
+        ownerEntry: owner,
+        onSubmit: (payment) => repository.submitPayment(
+          b.id,
+          amount: payment.amountMinor,
+          date: payment.date,
+          reference: payment.reference,
+          method: payment.method,
+          ownerEntry: owner,
+        ),
+      ),
+    );
   }
 }
 

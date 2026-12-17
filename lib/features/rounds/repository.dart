@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import '../../services/contact_fields.dart';
+import '../../services/payment_alert.dart';
 import '../finance/ledger.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../services/tenant_store.dart';
@@ -898,7 +899,7 @@ class RoundsRepository {
     if (amount <= 0 ||
         reference.trim().isEmpty ||
         reference.length > 80 ||
-        !['cash', 'bank', 'wallet', 'other'].contains(method) ||
+        !['cash', 'bank', 'wallet', 'other', 'jawwalPay', 'bankOfPalestine'].contains(method) ||
         date < 946684800000 ||
         date > DateTime.now().millisecondsSinceEpoch + 86400000) {
       throw const FormatException('بيانات الدفع غير صالحة');
@@ -918,6 +919,10 @@ class RoundsRepository {
           amount > b['amountAgorot'] - b['paidAgorot']) {
         throw StateError('الدفعة غير متاحة أو توجد دفعة قيد المراجعة');
       }
+      final ownerUid = ownerEntry
+          ? null
+          : (await tx.get(doc('generators', a.generatorId)))
+              .data()?['ownerUid'] as String?;
       final seq = b['paymentSequence'] + 1, pid = '${billId}_$seq';
       tx.set(doc('cyclePayments', pid), {
         'generatorId': a.generatorId,
@@ -935,6 +940,13 @@ class RoundsRepository {
       });
       tx.update(
           bill.reference, {'paymentSequence': seq, 'pendingPaymentId': pid});
+      if (ownerUid != null && ownerUid.isNotEmpty) {
+        tx.set(doc('alerts', 'cycle_payment_$pid'), paymentSubmittedAlert(
+          generatorId: a.generatorId,
+          ownerUid: ownerUid,
+          sourceId: pid,
+        ));
+      }
     });
   }
 

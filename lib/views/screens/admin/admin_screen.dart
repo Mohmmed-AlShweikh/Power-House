@@ -17,7 +17,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../models/user_model.dart';
-import '../../../models/alert_model.dart';
 import '../../../models/bill_model.dart';
 import '../../../models/complaint_model.dart';
 import '../../../providers/auth_provider.dart';
@@ -92,6 +91,15 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
         final createdAt = DateTime.fromMillisecondsSinceEpoch(
             (data['createdAt'] as int?) ?? 0);
         if (createdAt.isBefore(_startTime)) continue;
+        if (data['type'] == 'paymentSubmitted') {
+          if (mounted && ref.read(authProvider).profile?.uid == uid &&
+              data['read'] != true) {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+              const SnackBar(content: Text('دفعة جديدة بانتظار المراجعة')),
+            );
+          }
+          continue;
+        }
         LocalNotificationService().show(
           (data['title'] as String?) ?? 'تنبيه',
           (data['body'] as String?) ?? '',
@@ -184,9 +192,9 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
         data: buildPortalTheme(theme.brightness),
         child: Builder(builder: (context) {
           final profile = ref.watch(authProvider).profile;
-          final showRoundAlerts = readyRound != null ||
+          final showAlerts = readyRound != null ||
               (ref.watch(alertsProvider(profile?.uid ?? '')).valueOrNull
-                  ?.any((alert) => alert.type == AlertType.roundReadingsComplete) ?? false);
+                  ?.isNotEmpty ?? false);
           return Scaffold(
               body: Stack(children: [
             Column(children: [
@@ -201,7 +209,7 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
                   subtitle: profile != null && profile.name.isNotEmpty
                       ? profile.name
                       : 'مولد حي البيرة',
-                  actions: [if (showRoundAlerts) const NotificationBell()]),
+                  actions: [if (showAlerts) const NotificationBell()]),
               if (readyRound != null)
                 ListTile(
                   leading: const Icon(Icons.fact_check_outlined),

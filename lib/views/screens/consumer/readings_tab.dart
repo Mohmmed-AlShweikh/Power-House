@@ -73,12 +73,15 @@ class ConsumerReadingsTab extends ConsumerWidget {
       );
       if (reading != null) byId[doc.id] = reading;
     }
-    // Prefer the published snapshot, including a late documented correction,
-    // even when the raw reading no longer exists or has not loaded.
+    // Retain the actual reading date when a bill is issued later. A published
+    // correction can replace values, but only after the owner sends it.
     for (final bill in published) {
       final snapshot = bill.data['snapshot'];
       if (snapshot is! Map) continue;
-      final reading = _Reading.tryParse(snapshot, bill.date);
+      final rawReading = byId[bill.id];
+      final revision = bill.data['revision'];
+      if (rawReading != null && !(revision is int && revision > 0)) continue;
+      final reading = _Reading.tryParse(snapshot, rawReading?.date ?? bill.date);
       if (reading != null) byId[bill.id] = reading;
     }
     final readings = byId.values.toList()

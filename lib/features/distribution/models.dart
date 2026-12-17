@@ -16,9 +16,21 @@ class PublishResult {
   int get completed => sent + skipped;
 }
 
-bool cyclePublicationCurrent(Map<String, dynamic> bill) =>
+String cycleAlertRecipient(
+  Map<String, dynamic> bill,
+  Map<String, dynamic>? subscriber,
+) {
+  if (subscriber != null &&
+      subscriber['generatorId'] == bill['generatorId']) {
+    return subscriber['userId'] as String? ?? '';
+  }
+  return bill['userId'] as String? ?? '';
+}
+
+bool cyclePublicationCurrent(Map<String, dynamic> bill, {String? recipient}) =>
     bill['published'] == true &&
-    (bill['publicationRecipient'] ?? '') == (bill['userId'] ?? '');
+    (bill['publicationRecipient'] ?? '') ==
+        (recipient ?? bill['userId'] ?? '');
 
 String cycleBillAlertBody(Map<String, dynamic> bill, int totalOutstanding) {
   final snapshot = Map<String, dynamic>.from(bill['snapshot'] as Map);

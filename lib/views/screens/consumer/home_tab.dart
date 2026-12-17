@@ -203,7 +203,7 @@ class _AlertItem extends StatelessWidget {
         AlertType.generatorOn => Icons.power,
         AlertType.generatorOff => Icons.power_off,
         AlertType.lowFuel => Icons.local_gas_station,
-        AlertType.newBill || AlertType.roundReadingsComplete => Icons.receipt,
+        AlertType.newBill || AlertType.paymentSubmitted || AlertType.roundReadingsComplete => Icons.receipt,
         AlertType.receiptApproved => Icons.check_circle,
         AlertType.receiptRejected => Icons.cancel,
         AlertType.newSubscriber => Icons.person_add,

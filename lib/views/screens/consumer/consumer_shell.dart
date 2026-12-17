@@ -56,12 +56,22 @@ class _ConsumerShellState extends ConsumerState<ConsumerShell> {
         _seenAlertIds.add(docId);
 
         final data = change.doc.data() as Map<String, dynamic>?;
-        if (data == null || docId.startsWith('cycle_')) continue;
+        if (data == null) continue;
 
         final createdAt = DateTime.fromMillisecondsSinceEpoch(
           (data['createdAt'] as int?) ?? 0,
         );
         if (createdAt.isBefore(_startTime)) continue;
+
+        if (data['type'] == 'newBill') {
+          if (mounted && ref.read(authProvider).profile?.uid == uid &&
+              data['read'] != true) {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+              const SnackBar(content: Text('وصلتك فاتورة جديدة')),
+            );
+          }
+          continue;
+        }
 
         final title = (data['title'] as String?) ?? 'تنبيه';
         final body = (data['body'] as String?) ?? '';

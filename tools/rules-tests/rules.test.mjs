@@ -229,6 +229,57 @@ test('partial payment atomic submission and immutable approval cannot duplicate 
  b=writeBatch(c);b.set(doc(c,'cyclePayments','round_ca_2'),{...payment,sequence:2,amountAgorot:6001});b.update(doc(c,'cycleBills','round_ca'),{pendingPaymentId:'round_ca_2',paymentSequence:2});await assertFails(b.commit());
  for(const uid of ['ra','cb','ob']){await assertFails(getDoc(doc(db(uid),'cyclePayments','round_ca_1')));await assertFails(setDoc(doc(db(uid),'cyclePayments','attack'),payment));}
 });
+test('a linked consumer watches a newly saved reading before billing, only while ownership remains valid', async () => {
+  await seedReader();
+  const {onSnapshot}=await import('firebase/firestore');
+  const gid='a', sid='ca', bid='round_ca';
+  const reading=(f)=>doc(f,'meterReadings',bid);
+  const scoped=(f,g=gid,s=sid)=>query(collection(f,'meterReadings'),
+    where('generatorId','==',g),where('subscriberId','==',s));
+  const admin=async (change)=>env.withSecurityRulesDisabled(c=>change(c.firestore()));
+  await admin(async f=>{
+    await setDoc(doc(f,'billingLinks','ca'),{generatorId:gid,subscriberId:sid,activationKey:'claimed'});
+    await setDoc(doc(f,'billingSubscribers',sid),{generatorId:gid,userId:'ca',active:true,activationKey:'claimed'});
+  });
+  const c=db('ca');
+  const watcher=(q,predicate)=>{
+    let stop;
+    const received=new Promise((resolve,reject)=>{
+      stop=onSnapshot(q,s=>{if(predicate(s))resolve(s);},reject);
+    });
+    return [received,()=>stop?.()];
+  };
+  // The exact production query works during an open round before any bill exists.
+  const [initial,stopInitial]=watcher(scoped(c),s=>s.empty);
+  try { await initial; } finally {stopInitial();}
+  const [next,stopNext]=watcher(scoped(c),s=>!s.empty);
+  try {
+    const r=db('ra');
+    await assertSucceeds(setDoc(reading(r),{
+      generatorId:gid,roundId:'round',subscriberId:sid,readerUid:'ra',
+      currentMilli:21000,previousMilli:20000,confirmedJump:false,
+      updatedBy:'ra',updatedAt:serverTimestamp(),
+    }));
+    assert.equal((await next).docs[0].data().currentMilli,21000);
+  } finally {stopNext();}
+  await assertSucceeds(getDoc(reading(c)));
+  await assertFails(getDoc(reading(db('cb'))));
+  await assertFails(getDoc(reading(db('ca',false))));
+  await assertFails(getDocs(query(collection(c,'meterReadings'),where('generatorId','==',gid))));
+  await assertFails(getDocs(scoped(c,'b')));
+  await assertFails(getDocs(scoped(c,gid,'not-mine')));
+  await assertFails(updateDoc(reading(c),{currentMilli:22000}));
+  await admin(f=>updateDoc(doc(f,'billingSubscribers',sid),{active:false}));
+  await assertFails(getDoc(reading(c)));
+  await assertFails(getDocs(scoped(c)));
+  await admin(f=>updateDoc(doc(f,'billingSubscribers',sid),{active:true,userId:'somebody-else'}));
+  await assertFails(getDoc(reading(c)));
+  await assertFails(getDocs(scoped(c)));
+  await admin(f=>updateDoc(doc(f,'billingSubscribers',sid),{userId:'ca',activationKey:'different'}));
+  await assertFails(getDoc(reading(c)));
+  await assertFails(getDocs(scoped(c)));
+});
+
 test('offline reader write queues one row and reconciles after reconnect',async()=>{await seedReader();const r=db('ra');await getDoc(doc(r,'meterAssignments','round_ca'));await getDoc(doc(r,'readerRounds','a'));await getDoc(doc(r,'users','ra'));const {disableNetwork,enableNetwork,getDocFromCache}=await import('firebase/firestore');await disableNetwork(r);const pending=setDoc(doc(r,'meterReadings','round_ca'),{generatorId:'a',roundId:'round',subscriberId:'ca',readerUid:'ra',currentMilli:21000,previousMilli:20000,confirmedJump:false,updatedBy:'ra',updatedAt:serverTimestamp()});await new Promise(resolve=>setTimeout(resolve,20));assert.equal((await getDocFromCache(doc(r,'meterReadings','round_ca'))).metadata.hasPendingWrites,true);await enableNetwork(r);await assertSucceeds(pending);assert.equal((await getDoc(doc(r,'meterReadings','round_ca'))).data().currentMilli,21000);});
 test('finance summaries, control and expense history owner-only; cross-tenant and reader denied',async()=>{
  await seedCycle();const f=db('oa'),summary={generatorId:'a',generation:'x',kind:'total',key:'all',billedAgorot:10000,collectedAgorot:0,outstandingAgorot:10000,costAgorot:0,fuelAgorot:0,maintenanceAgorot:0,wagesAgorot:0,equipmentAgorot:0,otherAgorot:0};
@@ -352,6 +403,7 @@ test('linked subscriber can query only their own meter readings and cannot write
   await env.withSecurityRulesDisabled(async ctx => {
     const demo = ctx.firestore();
     await setDoc(doc(demo, 'billingLinks', 'ca'), {generatorId: 'a', subscriberId: 'one'});
+    await setDoc(doc(demo, 'billingSubscribers', 'one'), {generatorId: 'a', userId: 'ca', active: true});
     for (const [id, generatorId, subscriberId] of [['own','a','one'], ['other','a','two'], ['cross','b','one']]) {
       await setDoc(doc(demo, 'meterReadings', id), {generatorId, subscriberId, currentMilli: 1250});
     }
@@ -576,4 +628,68 @@ test('closing a ten-subscriber round resumes from three without exposing a claim
   close.update(ref(dbOwner,'billingRounds',rid),{status:'closed'});
   close.update(ref(dbOwner,'readerRounds',gid),{status:'closed'});
   await assertSucceeds(close.commit());
+});
+
+const ownerPaymentAlert=(sourceId,extra={})=>({
+  sourceId, generatorId:'a', userId:'oa', type:'paymentSubmitted',
+  title:'دفعة جديدة بانتظار المراجعة', body:'راجع الدفعة من صفحة الفواتير.',
+  read:false, createdAt:Date.now(), ...extra
+});
+
+test('verified cycle subscriber submits exact partial amount and atomically alerts only the owner',async()=>{
+  await seedCycle();
+  const o=db('oa'), c=db('ca'), id='round_ca_1';
+  await updateDoc(doc(o,'cycleBills','round_ca'),{published:true});
+  const payment={generatorId:'a',billId:'round_ca',subscriberId:'ca',userId:'ca',
+    roundId:'round',amountAgorot:4000,date:Date.now(),reference:'00-REF-A7',
+    method:'jawwalPay',status:'pending',sequence:1,submittedAt:serverTimestamp()};
+  const notice=ownerPaymentAlert(id);
+  const submit=(alert)=>{
+    const b=writeBatch(c);
+    b.set(doc(c,'cyclePayments',id),payment);
+    b.update(doc(c,'cycleBills','round_ca'),{pendingPaymentId:id,paymentSequence:1});
+    b.set(doc(c,'alerts','cycle_payment_'+id),alert);
+    return b.commit();
+  };
+  await assertFails(setDoc(doc(c,'alerts','cycle_payment_'+id),notice));
+  await assertFails(submit({...notice,userId:'ob'}));
+  await assertSucceeds(submit(notice));
+  const alert=await assertSucceeds(getDocs(query(collection(o,'alerts'),
+    where('generatorId','==','a'),where('userId','==','oa'))));
+  assert.equal(alert.size,1);
+  assert.equal(alert.docs[0].data().type,'paymentSubmitted');
+  for(const uid of ['ca','ob','cb']) {
+    const f=db(uid);
+    await assertFails(getDoc(doc(f,'alerts','cycle_payment_'+id)));
+  }
+  await assertFails(setDoc(doc(c,'alerts','cycle_payment_'+id+'_again'),notice));
+  const approve=writeBatch(o);
+  approve.update(doc(o,'cyclePayments',id),{
+    status:'approved',reason:'',reviewedBy:'oa',reviewedAt:serverTimestamp()
+  });
+  approve.update(doc(o,'cycleBills','round_ca'),{
+    paidAgorot:4000,pendingPaymentId:'',status:'partial'
+  });
+  approve.update(doc(o,'accountBalances','ca'),{collectedAgorot:4000});
+  await assertSucceeds(approve.commit());
+  const bill=(await assertSucceeds(getDoc(doc(c,'cycleBills','round_ca')))).data();
+  assert.equal(bill.amountAgorot-bill.paidAgorot,6000);
+  assert.equal(bill.status,'partial');
+});
+
+test('legacy bank receipt atomically alerts the generator owner exactly once',async()=>{
+  const c=db('ca'), o=db('oa'), id='legacy_payment_ba_1';
+  const notice=ownerPaymentAlert('ba',{legacyVersion:1});
+  await assertFails(setDoc(doc(c,'alerts',id),notice));
+  const b=writeBatch(c);
+  b.update(doc(c,'bills','ba'),{
+    status:'pendingReview',payment:{...pay(),reference:'00-AZ08',
+      method:'bankOfPalestine',version:1}
+  });
+  b.set(doc(c,'alerts',id),notice);
+  await assertSucceeds(b.commit());
+  await assertSucceeds(getDoc(doc(o,'alerts',id)));
+  await assertFails(setDoc(doc(c,'alerts','legacy_payment_ba_2'),{
+    ...notice,legacyVersion:2
+  }));
 });

@@ -104,6 +104,11 @@ class _DistributionScreenState extends ConsumerState<DistributionScreen> {
   Widget build(BuildContext context) {
     final ready = ref.watch(readyToSendRoundProvider);
     final bills = ref.watch(cycleBillsProvider).valueOrNull;
+    final accounts = ref.watch(billingSubscribersProvider).valueOrNull;
+    final subscribers = <String, Map<String, dynamic>>{
+      if (accounts != null)
+        for (final doc in accounts.docs) doc.id: doc.data(),
+    };
     final billsByRound = <String, List<Map<String, dynamic>>>{};
     for (final doc in bills?.docs ?? []) {
       final data = doc.data();
@@ -150,6 +155,7 @@ class _DistributionScreenState extends ConsumerState<DistributionScreen> {
                             doc.id,
                             doc.data(),
                             billsByRound[doc.id] ?? const [],
+                            subscribers: subscribers,
                             ready: doc.id == ready,
                           ),
                       ],
@@ -166,16 +172,21 @@ class _DistributionScreenState extends ConsumerState<DistributionScreen> {
     Map<String, dynamic> round,
     List<Map<String, dynamic>> bills, {
     required bool ready,
+    required Map<String, Map<String, dynamic>> subscribers,
   }) {
     final total = (round['subscriberIds'] as List?)?.length ?? 0;
-    final completed = bills.where(cyclePublicationCurrent).length;
+    String recipient(Map<String, dynamic> bill) =>
+        cycleAlertRecipient(bill, subscribers[bill['subscriberId']]);
+    final completed = bills
+        .where((bill) => cyclePublicationCurrent(bill, recipient: recipient(bill)))
+        .length;
     final finished = completed == total && total > 0;
     final publishing = _busyRound == rid;
     final closed = round['status'] == 'closed';
     final closing = round['status'] == 'closing';
     final unlinked = bills
         .where(
-          (bill) => bill['published'] == true && (bill['userId'] ?? '') == '',
+          (bill) => bill['published'] == true && recipient(bill).isEmpty,
         )
         .toList();
     return Padding(

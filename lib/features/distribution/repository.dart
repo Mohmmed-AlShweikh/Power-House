@@ -36,17 +36,23 @@ class DistributionRepository {
         .get(const GetOptions(source: Source.server))
         .timeout(_timeout);
     final saved = {for (final doc in existing.docs) doc.id: doc.data()};
+    final accounts = await store.db
+        .collection('billingSubscribers')
+        .where('generatorId', isEqualTo: a.generatorId)
+        .get(const GetOptions(source: Source.server))
+        .timeout(_timeout);
+    final subscribers = {for (final doc in accounts.docs) doc.id: doc.data()};
     final previouslyPublished = {
       for (final sid in ids)
         if (saved['${rid}_$sid'] case final data?)
-          if (cyclePublicationCurrent(data)) sid,
+          if (cyclePublicationCurrent(data, recipient: cycleAlertRecipient(data, subscribers[sid]))) sid,
     };
     var sent = 0,
         skipped = previouslyPublished.length,
         failed = 0,
         notified = 0,
         unlinked = previouslyPublished
-            .where((sid) => (saved['${rid}_$sid']!['userId'] ?? '') == '')
+            .where((sid) => cycleAlertRecipient(saved['${rid}_$sid']!, subscribers[sid]).isEmpty)
             .length;
     Object? firstError;
     PublishResult progress() => PublishResult(
@@ -80,8 +86,10 @@ class DistributionRepository {
                     b['subscriberId'] != sid) {
                   throw StateError('فاتورة غير متاحة');
                 }
-                final uid = b['userId'] as String? ?? '';
-                if (cyclePublicationCurrent(b)) {
+                final account = await tx.get(
+                    store.db.collection('billingSubscribers').doc(sid));
+                final uid = cycleAlertRecipient(b, account.data());
+                if (cyclePublicationCurrent(b, recipient: uid)) {
                   return (updated: false, linked: uid.isNotEmpty);
                 }
                 final balance = uid.isEmpty

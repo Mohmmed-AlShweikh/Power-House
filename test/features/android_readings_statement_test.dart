@@ -72,7 +72,7 @@ void main() {
       'subscriberId': 'subscriber-c',
       'activationKey': 'test-key',
     });
-    await putCycle(db, 'corrected', user: '', current: 53400);
+    await putCycle(db, 'corrected', user: '', current: 53400, revision: 1);
     await db.collection('meterReadings').doc('corrected').set({
       'generatorId': 'g',
       'subscriberId': 'subscriber-c',
@@ -99,6 +99,47 @@ void main() {
     expect(find.text('67.300'), findsOneWidget);
     expect(find.text('55.400'), findsNothing);
     expect(find.text('55.300'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('a saved reading appears while this tab is open, before billing',
+      (t) async {
+    final db = FakeFirebaseFirestore();
+    await db.collection('billingLinks').doc('c').set({
+      'generatorId': 'g',
+      'subscriberId': 'subscriber-c',
+      'activationKey': 'test-key',
+    });
+    await putCycle(db, 'older', user: '', current: 53400);
+    await mount(t, db, const ConsumerReadingsTab());
+    expect(find.text('53.400'), findsOneWidget);
+
+    final raw = db.collection('meterReadings');
+    await raw.doc('open_round_subscriber-c').set({
+      'generatorId': 'g',
+      'subscriberId': 'subscriber-c',
+      'previousMilli': 53400,
+      'currentMilli': 67300,
+      'updatedAt': Timestamp.fromDate(DateTime(2026, 12, 17)),
+    });
+    await raw.doc('wrong_tenant').set({
+      'generatorId': 'other',
+      'subscriberId': 'subscriber-c',
+      'previousMilli': 10000,
+      'currentMilli': 60500,
+    });
+    await t.pumpAndSettle();
+    expect(find.text('67.300'), findsOneWidget);
+    expect(find.text('2026-12-17'), findsOneWidget);
+    expect(find.text('القراءة الحالية'), findsNWidgets(2));
+    expect(find.text('60.500'), findsNothing);
+    expect((await db.collection('cycleBills').get()).size, 1);
+
+    await putCycle(db, 'open_round_subscriber-c', user: '', current: 67300);
+    await t.pumpAndSettle();
+    expect(find.text('67.300'), findsOneWidget);
+    expect(find.text('2026-12-17'), findsOneWidget);
+    expect(find.text('القراءة الحالية'), findsNWidgets(2));
     expect(t.takeException(), isNull);
   });
 
@@ -134,6 +175,7 @@ Future<void> putCycle(
   required int current,
   int previous = 10000,
   bool published = true,
+  int revision = 0,
   String generator = 'g',
   String user = 'c',
 }) =>
@@ -142,6 +184,7 @@ Future<void> putCycle(
       'subscriberId': 'subscriber-c',
       'userId': user,
       'published': published,
+      'revision': revision,
       'name': 'مشترك تجريبي',
       'amountAgorot': 42000,
       'paidAgorot': 0,
