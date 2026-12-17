@@ -26,6 +26,21 @@ Query<Map<String, dynamic>> scopedQuery(Ref ref, String collection,
         superAdmin:
             ref.watch(authProvider).profile?.role == UserRole.superAdmin);
 
+final registrationGeneratorsProvider = FutureProvider.autoDispose<List<GeneratorAccount>>(
+  (ref) async {
+    final rows = await ref.watch(firestoreProvider).collection('generatorDirectory')
+        .where('status', isEqualTo: 'approved')
+        .where('subscriptionStatus', isEqualTo: 'active')
+        .get(const GetOptions(source: Source.server));
+    return rows.docs.map((row) => GeneratorAccount.fromMap(row.id, row.data()))
+        .where((g) => g.available && g.name.trim().isNotEmpty).toList()
+      ..sort((a, b) {
+        final byName = a.name.compareTo(b.name);
+        return byName != 0 ? byName : a.sector.compareTo(b.sector);
+      });
+  },
+);
+
 final generatorDirectoryProvider = StreamProvider<List<GeneratorAccount>>(
     (ref) => ref
         .watch(firestoreProvider)

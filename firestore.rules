@@ -452,7 +452,11 @@ service cloud.firestore {
         data.status == generator.status && data.subscriptionStatus == generator.subscriptionStatus;
     }
     match /generatorDirectory/{id} {
-      allow read: if signed();
+      allow get: if signed();
+      // Registration can list only the approved, active public directory.
+      // Private generator documents and subscriber data stay protected.
+      allow list: if signed() ||
+        (resource.data.status == 'approved' && resource.data.subscriptionStatus == 'active');
       allow create: if matchesDirectory(request.resource.data, getAfter(genPath(id)).data) &&
         (superAdmin() ||
           (signed() && !exists(userPath(request.auth.uid)) && !exists(genPath(id)) &&

@@ -361,6 +361,9 @@ void main() {
               billingSettingsProvider.overrideWith(
                 (ref) => Stream.value(const BillingSettings()),
               ),
+              registrationGeneratorsProvider.overrideWith((ref) async => const [
+                GeneratorAccount(id: 'a', name: 'مولد النور', sector: 'الرمال', status: GeneratorApproval.approved),
+              ]),
               credentialServiceProvider.overrideWithValue(FakeCredentials()),
               authProvider.overrideWith((ref) => AuthReview(UserRole.consumer)),
             ],

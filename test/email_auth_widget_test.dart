@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:generator_portal/providers/auth_provider.dart';
+import 'package:generator_portal/providers/tenant_provider.dart';
+import 'package:generator_portal/models/generator_model.dart';
 import 'package:generator_portal/services/credential_service.dart';
 import 'package:generator_portal/views/screens/credential_screen.dart';
 import 'package:generator_portal/theme/portal_theme.dart';
@@ -66,7 +68,11 @@ void main() {
     await tester.pumpWidget(ProviderScope(
         overrides: [
           authProvider.overrideWith((ref) => auth),
-          credentialServiceProvider.overrideWithValue(service)
+          credentialServiceProvider.overrideWithValue(service),
+          registrationGeneratorsProvider.overrideWith((ref) async => const [
+            GeneratorAccount(id: 'north', name: 'مولد النور', sector: 'الشمال', status: GeneratorApproval.approved),
+            GeneratorAccount(id: 'south', name: 'مولد النور', sector: 'الجنوب', status: GeneratorApproval.approved),
+          ]),
         ],
         child: MaterialApp.router(
             routerConfig: router,
@@ -294,24 +300,26 @@ void main() {
       expect(service.submittedEmail, 'new@example.com');
     });
     testWidgets(
-        'consumer enters generator, email and one password ${brightness.name}',
+        'consumer selects generator and enters email and one password ${brightness.name}',
         (t) async {
       final service = FakeCredentials();
       await boot(t, CredentialMode.create, service, brightness);
-      expect(find.byType(TextField), findsNWidgets(3));
+      expect(find.byType(TextField), findsNWidgets(2));
       expect(find.byKey(const ValueKey('password-confirm')), findsNothing);
       await field(t, 'email', 'subscriber@example.com');
       await field(t, 'password', 'Strong123');
       await tap(t, 'إنشاء الحساب وإرسال التحقق');
       expect(service.submittedEmail, isNull);
-      expect(find.text('أدخل اسم المولد'), findsOneWidget);
-      final generatorInput = find.descendant(
-          of: find.byKey(const ValueKey('consumer-generator-name')),
-          matching: find.byType(TextField));
-      await t.ensureVisible(generatorInput);
-      await t.enterText(generatorInput, 'مولد النور');
+      expect(find.text('اختر مولّداً من القائمة'), findsOneWidget);
+      final picker = find.byType(DropdownButtonFormField<String>);
+      await t.ensureVisible(picker);
+      await t.tap(picker);
+      await t.pumpAndSettle();
+      await t.tap(find.text('مولد النور (الجنوب)').last);
+      await t.pumpAndSettle();
       await tap(t, 'إنشاء الحساب وإرسال التحقق');
       expect(service.submittedEmail, 'subscriber@example.com');
+      expect(service.submittedGeneratorId, 'south');
     });
     testWidgets(
         'worker registers with only invite, email and password ${brightness.name}',

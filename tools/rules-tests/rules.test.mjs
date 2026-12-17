@@ -31,6 +31,24 @@ test('verified fresh account can pick approved active directory without a profil
  assert.deepEqual(Object.keys((await getDoc(doc(db('ca'),'generatorDirectory','a'))).data()).sort(),['name','sector','status','subscriptionStatus']);
  await assertFails(updateDoc(doc(db('sa'),'generatorDirectory','a'),{phone:'contact'}));
 });
+test('pre-registration can list only public approved active generators',async()=>{
+  await env.withSecurityRulesDisabled(async ctx=>{
+    const f=ctx.firestore();
+    await setDoc(doc(f,'generatorDirectory','closed'),{...directory(generator('oc')),subscriptionStatus:'inactive'});
+    await setDoc(doc(f,'generatorDirectory','waiting'),directory(generator('ow','pending')));
+  });
+  for (const f of [env.unauthenticatedContext().firestore(),db('ca',false)]) {
+    const dir=collection(f,'generatorDirectory');
+    const matches=await assertSucceeds(getDocs(query(dir,where('status','==','approved'),where('subscriptionStatus','==','active'))));
+    assert.deepEqual(matches.docs.map(d=>d.id).sort(),['a','b']);
+    assert.deepEqual(Object.keys(matches.docs[0].data()).sort(),['name','sector','status','subscriptionStatus']);
+    await assertFails(getDocs(dir));
+    await assertFails(getDocs(query(dir,where('status','==','approved'))));
+    await assertFails(getDoc(doc(f,'generatorDirectory','closed')));
+    await assertFails(getDoc(doc(f,'generators','a')));
+    await assertFails(getDocs(collection(f,'billingSubscribers')));
+  }
+});
 test('owner registration is atomic pending pair, contact phone is required and never verified login identity',async()=>{
  const f=db('new'),u=profile('generator_owner','new-gen','pending','new'),g=generator('new','pending');
  await assertFails(setDoc(doc(f,'users','new'),u));const b=writeBatch(f);b.set(doc(f,'users','new'),u);b.set(doc(f,'generators','new-gen'),g);await assertSucceeds(b.commit());

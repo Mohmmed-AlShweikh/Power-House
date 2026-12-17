@@ -100,7 +100,7 @@ abstract class CredentialService {
   Future<void> loginEmail(String email, String password);
   Future<void> registerEmail(String email, String password, String confirm);
   Future<void> registerConsumerEmail(
-      String email, String password, String generatorName) {
+      String email, String password, String generatorId) {
     return registerEmail(email, password, password);
   }
 
@@ -125,6 +125,9 @@ abstract class CredentialService {
 }
 
 String pendingConsumerGeneratorKey(String uid) => 'consumer-generator-v1/$uid';
+
+String pendingConsumerGeneratorIdKey(String uid) =>
+    'consumer-generator-id-v1/$uid';
 
 String pendingReaderInviteKey(String uid) => 'reader-enrollment-v1/$uid';
 
@@ -193,12 +196,12 @@ class FirebaseCredentialService extends CredentialService {
 
   @override
   Future<void> registerConsumerEmail(
-      String email, String password, String generatorName) {
-    final name = generatorName.trim();
-    if (name.isEmpty || name.length > 120) {
-      throw const CredentialFailure('أدخل اسم المولد');
+      String email, String password, String generatorId) {
+    final id = generatorId.trim();
+    if (id.isEmpty || id.contains('/')) {
+      throw const CredentialFailure('اختر مولّداً من القائمة');
     }
-    return _register(email, password, password, generatorName: name);
+    return _register(email, password, password, generatorId: id);
   }
 
   Future<void> _register(
@@ -206,14 +209,14 @@ class FirebaseCredentialService extends CredentialService {
     String password,
     String confirm, {
     String? readerInvite,
-    String? generatorName,
+    String? generatorId,
   }) async {
     checkEmail(value);
     final issue = passwordError(password, confirm, '', '');
     if (issue != null) throw CredentialFailure(issue);
     throttle.check();
     try {
-      final preferences = readerInvite == null && generatorName == null
+      final preferences = readerInvite == null && generatorId == null
           ? null
           : await SharedPreferences.getInstance();
       final result = await auth.createUserWithEmailAndPassword(
@@ -229,12 +232,12 @@ class FirebaseCredentialService extends CredentialService {
           'تعذّر حفظ الدعوة على الجهاز. حاول مجدداً.',
         );
       }
-      if (generatorName != null &&
+      if (generatorId != null &&
           !await preferences!.setString(
-            pendingConsumerGeneratorKey(result.user!.uid),
-            generatorName,
+            pendingConsumerGeneratorIdKey(result.user!.uid),
+            generatorId,
           )) {
-        throw const CredentialFailure('تعذّر حفظ اسم المولد على الجهاز.');
+        throw const CredentialFailure('تعذّر حفظ اختيار المولد على الجهاز.');
       }
       throttle.succeeded();
       await sendVerification();

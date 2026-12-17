@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/enrollment_provider.dart';
+import '../../providers/tenant_provider.dart';
 import '../../models/user_model.dart';
 import '../../services/credential_service.dart';
 import '../../theme/portal_tokens.dart';
@@ -31,7 +32,7 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen>
       current = TextEditingController();
   final phone = TextEditingController(), id = TextEditingController();
   final invite = TextEditingController();
-  final generatorName = TextEditingController();
+  String? selectedGeneratorId;
   bool busy = false, reauthenticated = false, resetSent = false;
   int resendSeconds = 0;
   Timer? resendTimer;
@@ -160,8 +161,7 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen>
       current,
       phone,
       id,
-      invite,
-      generatorName
+      invite
     ]) {
       c.dispose();
     }
@@ -211,10 +211,13 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen>
               invite.text.trim().toLowerCase(),
             );
           } else if (ref.read(enrollmentRoleProvider) == UserRole.consumer) {
-            final name = generatorName.text.trim();
-            if (name.isEmpty) throw const CredentialFailure('أدخل اسم المولد');
+            final id = selectedGeneratorId;
+            final available = ref.read(registrationGeneratorsProvider).valueOrNull;
+            if (id == null || !(available?.any((g) => g.id == id) ?? false)) {
+              throw const CredentialFailure('اختر مولّداً من القائمة');
+            }
             await service.registerConsumerEmail(
-                email.text.trim(), password.text, name);
+                email.text.trim(), password.text, id);
           } else {
             await service.registerEmail(
               email.text.trim(),
@@ -330,7 +333,7 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen>
             'أنشئ حسابك بالبريد الإلكتروني، ثم سجّل بيانات المولد.',
           UserRole.meterReader =>
             'أدخل رمز الدعوة من صاحب المولد، ثم أكّد بريدك لبدء قراءة العدادات.',
-          _ => 'أدخل اسم المولّد وأكّد بريدك، ثم فعّل الاشتراك برقمه.',
+          _ => 'اختر المولّد وأكّد بريدك، ثم فعّل الاشتراك برقمه.',
         }),
         const SizedBox(height: PortalTokens.md),
         Wrap(
@@ -358,10 +361,49 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen>
         ),
         const SizedBox(height: PortalTokens.lg),
         if (registeringConsumer) ...[
-          PortalInput(
-            key: const ValueKey('consumer-generator-name'),
-            label: 'اسم المولّد',
-            controller: generatorName,
+          ref.watch(registrationGeneratorsProvider).when(
+            loading: () => const LinearProgressIndicator(
+                semanticsLabel: 'جارٍ تحميل المولّدات'),
+            error: (_, __) => Row(children: [
+              const Expanded(child: Text('تعذّر تحميل قائمة المولّدات')),
+              TextButton(
+                onPressed: busy ? null : () => ref.invalidate(registrationGeneratorsProvider),
+                child: const Text('إعادة المحاولة'),
+              ),
+            ]),
+            data: (generators) {
+              if (generators.isEmpty) {
+                return const PortalEmptyState('لا توجد مولّدات متاحة حالياً');
+              }
+              final selected = generators.any((g) => g.id == selectedGeneratorId)
+                  ? selectedGeneratorId : null;
+              final counts = <String, int>{};
+              for (final g in generators) {
+                counts.update(g.name, (n) => n + 1, ifAbsent: () => 1);
+              }
+              return DropdownButtonFormField<String>(
+                key: ValueKey('consumer-generator-picker:$selected'),
+                initialValue: selected,
+                isExpanded: true,
+                menuMaxHeight: 320,
+                decoration: const InputDecoration(labelText: 'اختر المولّد'),
+                items: [
+                  for (final g in generators)
+                    DropdownMenuItem(
+                      value: g.id,
+                      child: Text(
+                        counts[g.name]! > 1 && g.sector.isNotEmpty
+                            ? '${g.name} (${g.sector})' : g.name,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: busy ? null : (id) => setState(() {
+                  selectedGeneratorId = id;
+                  error = null;
+                }),
+              );
+            },
           ),
           const SizedBox(height: PortalTokens.lg),
         ],

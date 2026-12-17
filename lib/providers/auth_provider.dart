@@ -268,26 +268,29 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   Future<bool> _completeConsumerEnrollment(String uid) async {
     final prefs = await SharedPreferences.getInstance();
-    final name = prefs.getString(pendingConsumerGeneratorKey(uid))?.trim();
     final user = _auth.currentUser;
-    if (name == null || name.isEmpty || user?.uid != uid || user?.email == null)
-      return false;
-    final directory = await _db
-        .collection('generatorDirectory')
-        .where('status', isEqualTo: 'approved')
-        .where('subscriptionStatus', isEqualTo: 'active')
-        .get(const GetOptions(source: Source.server));
-    final matches = directory.docs.where((entry) {
-      final g = GeneratorAccount.fromMap(entry.id, entry.data());
-      return g.available && g.name.trim().toLowerCase() == name.toLowerCase();
-    }).toList();
-    if (matches.length != 1 || _auth.currentUser?.uid != uid) return false;
+    if (user?.uid != uid || user?.email == null) return false;
+    var generatorId = prefs.getString(pendingConsumerGeneratorIdKey(uid));
+    if (generatorId == null) {
+      // Preserve pending registrations started by the previous APK.
+      final name = prefs.getString(pendingConsumerGeneratorKey(uid))?.trim();
+      if (name == null || name.isEmpty) return false;
+      final directory = await _db.collection('generatorDirectory')
+          .where('status', isEqualTo: 'approved')
+          .where('subscriptionStatus', isEqualTo: 'active')
+          .get(const GetOptions(source: Source.server));
+      final matches = directory.docs.where((entry) {
+        final g = GeneratorAccount.fromMap(entry.id, entry.data());
+        return g.available && g.name.trim().toLowerCase() == name.toLowerCase();
+      }).toList();
+      if (matches.length != 1) return false;
+      generatorId = matches.single.id;
+    }
+    if (_auth.currentUser?.uid != uid) return false;
     await TenantStore(_db, () => _auth.currentUser?.uid).enrollConsumer(
-        uid: uid,
-        phone: '',
-        name: 'مشترك',
-        generatorId: matches.single.id,
+        uid: uid, phone: '', name: 'مشترك', generatorId: generatorId,
         email: user!.email!);
+    await prefs.remove(pendingConsumerGeneratorIdKey(uid));
     await prefs.remove(pendingConsumerGeneratorKey(uid));
     return true;
   }

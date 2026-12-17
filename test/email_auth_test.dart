@@ -39,6 +39,33 @@ void main() {
     expect(notifier.state.needsEmailVerification, false);
     expect(notifier.state.needsRegistration, true);
   });
+  test('selected generator ID survives verification even when two names match', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final auth = TestAuth(), db = FakeFirebaseFirestore();
+    final dir = db.collection('generatorDirectory');
+    for (final id in ['north', 'south']) {
+      await dir.doc(id).set({
+        'name': 'مولد النور', 'sector': id, 'status': 'approved', 'subscriptionStatus': 'active',
+      });
+    }
+    final service = FirebaseCredentialService(auth, db, throttle: AttemptThrottle());
+    await service.registerConsumerEmail('picker@example.com', 'Strong123', 'south');
+    final uid = auth.currentUser!.uid;
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString(pendingConsumerGeneratorIdKey(uid)), 'south');
+    final notifier = AuthNotifier(auth: auth, firestore: db);
+    addTearDown(notifier.dispose);
+    await notifier.reloadProfile();
+    expect(notifier.state.profile, isNull);
+    expect((await db.collection('users').get()).docs, isEmpty);
+    auth.currentUser!.emailVerified = true;
+    await notifier.reloadProfile();
+    expect(notifier.state.profile?.generatorId, 'south');
+    expect(notifier.state.profile?.requiresBillingActivation, isTrue);
+    expect(prefs.getString(pendingConsumerGeneratorIdKey(uid)), isNull);
+  });
+
   test('reader invite resumes after verification without enrolling as subscriber', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
     SharedPreferences.setMockInitialValues({});

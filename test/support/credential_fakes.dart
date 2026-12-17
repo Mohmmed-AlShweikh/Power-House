@@ -6,7 +6,7 @@ class FakeCredentials extends CredentialService {
   String email = 'test@example.com';
   @override
   bool verified = true;
-  String? submittedEmail, resetEmail;
+  String? submittedEmail, resetEmail, submittedGeneratorId;
   bool verificationSent = false;
   @override
   Future<void> loginEmail(String email, String password) async {
@@ -19,6 +19,12 @@ class FakeCredentials extends CredentialService {
     final issue = passwordError(password, confirm, '', '');
     if (issue != null) throw CredentialFailure(issue);
     submittedEmail = email;
+  }
+
+  @override
+  Future<void> registerConsumerEmail(String email, String password, String generatorId) async {
+    await super.registerConsumerEmail(email, password, generatorId);
+    submittedGeneratorId = generatorId;
   }
 
   @override
