@@ -12,6 +12,8 @@ import 'package:generator_portal/providers/tenant_provider.dart';
 import 'package:generator_portal/theme/portal_theme.dart';
 import 'package:generator_portal/theme/portal_tokens.dart';
 import 'package:generator_portal/views/screens/consumer/readings_tab.dart';
+import 'package:generator_portal/views/screens/consumer/usage_tab.dart';
+import 'package:generator_portal/views/widgets/portal_number.dart';
 import 'package:generator_portal/views/widgets/portal_components.dart';
 
 import '../support/multi_auth_fixture.dart';
@@ -140,6 +142,107 @@ void main() {
     expect(find.text('67.300'), findsOneWidget);
     expect(find.text('2026-12-17'), findsOneWidget);
     expect(find.text('القراءة الحالية'), findsNWidgets(2));
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('usage shows real meter differences before and after billing',
+      (t) async {
+    final db = FakeFirebaseFirestore();
+    await db.collection('billingLinks').doc('c').set({
+      'generatorId': 'g',
+      'subscriberId': 'subscriber-c',
+      'activationKey': 'test-key',
+    });
+    await db.collection('billingSettings').doc('g').set({'unitName': 'كيلو'});
+    await mount(t, db, const UsageTab());
+    expect(find.text('لا توجد بيانات استهلاك بعد'), findsOneWidget);
+    final raw = db.collection('meterReadings');
+    await raw.doc('round1').set({
+      'generatorId': 'g',
+      'subscriberId': 'subscriber-c',
+      'previousMilli': 10000,
+      'currentMilli': 10500,
+      'updatedAt': Timestamp.now(),
+    });
+    await raw.doc('foreign').set({
+      'generatorId': 'g',
+      'subscriberId': 'someone-else',
+      'previousMilli': 10000,
+      'currentMilli': 90000,
+      'updatedAt': Timestamp.now(),
+    });
+    await t.pumpAndSettle();
+    expect(
+        find.byWidgetPredicate((w) =>
+            w is PortalNumber &&
+            w.textAlign == null &&
+            w.value == '0.500 كيلو'),
+        findsOneWidget);
+    await t.tap(find.text('يومي'));
+    await t.pumpAndSettle();
+    expect(
+        t
+            .widget<ConsumerUsageLineChart>(find.byType(ConsumerUsageLineChart))
+            .points
+            .single
+            .value,
+        .5);
+    await putCycle(db, 'round1', current: 10500, user: '');
+    final cycle = db.collection('cycleBills').doc('round1');
+    await cycle.update({
+      'snapshot.minimumApplied': true,
+      'snapshot.settings.minimumUnitsMilli': 1500,
+      'snapshot.settings.unitName': 'كيلو',
+    });
+    await t.pumpAndSettle();
+    expect(
+        find.byWidgetPredicate((w) =>
+            w is PortalNumber &&
+            w.textAlign == null &&
+            w.value == '0.500 كيلو'),
+        findsOneWidget);
+    expect(
+        t
+            .widget<ConsumerUsageLineChart>(find.byType(ConsumerUsageLineChart))
+            .points
+            .single
+            .value,
+        .5);
+    await cycle.update({
+      'revision': 1,
+      'snapshot.currentMilli': 10750,
+      'snapshot.differenceMilli': 750,
+    });
+    await t.pumpAndSettle();
+    expect(
+        find.byWidgetPredicate((w) =>
+            w is PortalNumber &&
+            w.textAlign == null &&
+            w.value == '0.750 كيلو'),
+        findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('legacy usage includes published cycle without a manual invoice',
+      (t) async {
+    final db = FakeFirebaseFirestore();
+    await putCycle(db, 'published', current: 12000);
+    await putCycle(db, 'unpublished', current: 48000, published: false);
+    await putCycle(db, 'other', current: 65000, user: 'someone-else');
+    await mount(t, db, const UsageTab());
+    expect(
+        find.byWidgetPredicate((w) =>
+            w is PortalNumber &&
+            w.textAlign == null &&
+            w.value == '2.000 وحدة'),
+        findsOneWidget);
+    expect(
+        t
+            .widget<ConsumerUsageLineChart>(find.byType(ConsumerUsageLineChart))
+            .points
+            .single
+            .value,
+        2);
     expect(t.takeException(), isNull);
   });
 
