@@ -15,16 +15,33 @@ final subscriptionActivationRepositoryProvider = Provider(
 
 final myBillingLinkProvider =
     StreamProvider.autoDispose<DocumentSnapshot<Map<String, dynamic>>?>((ref) {
-      final uid = ref.watch(authProvider.select((s) => s.user?.uid));
-      if (uid == null || !firestoreReady(ref, operational: true)) {
-        return Stream.value(null);
-      }
-      return ref
-          .watch(firestoreProvider)
-          .collection('billingLinks')
-          .doc(uid)
-          .autoSnapshots(ref);
-    });
+  final uid = ref.watch(authProvider.select((s) => s.user?.uid));
+  if (uid == null || !firestoreReady(ref, operational: true)) {
+    return Stream.value(null);
+  }
+  return ref
+      .watch(firestoreProvider)
+      .collection('billingLinks')
+      .doc(uid)
+      .autoSnapshots(ref);
+});
+
+final myActivatedSubscriberProvider =
+    StreamProvider.autoDispose<Map<String, dynamic>?>((ref) {
+  final link = ref.watch(myBillingLinkProvider).valueOrNull?.data();
+  final id = link?['subscriberId'];
+  if (id is! String ||
+      id.isEmpty ||
+      link?['generatorId'] != ref.watch(tenantIdProvider)) {
+    return Stream.value(null);
+  }
+  return ref
+      .watch(firestoreProvider)
+      .collection('billingSubscribers')
+      .doc(id)
+      .autoSnapshots(ref)
+      .map((snapshot) => snapshot.data());
+});
 
 class SubscriptionActivationRepository {
   SubscriptionActivationRepository(this.store);
@@ -43,6 +60,37 @@ class SubscriptionActivationRepository {
     final key = subscriptionIndexKey(actor.generatorId, value);
     final index = db.collection('subscriptionActivation').doc(key);
     final link = db.collection('billingLinks').doc(actor.uid);
+    if (numericSubscriptionNumber(value)) {
+      try {
+        if ((await link.get(const GetOptions(source: Source.server))).exists) {
+          return SubscriptionActivationResult.linked;
+        }
+        final id = 'import_$key';
+        final batch = db.batch();
+        batch.update(db.collection('billingSubscribers').doc(id), {
+          'userId': actor.uid,
+          'activationKey': key,
+        });
+        batch.set(
+            index,
+            {
+              'generatorId': actor.generatorId,
+              'subscriberId': id,
+              'claimedBy': actor.uid,
+            },
+            SetOptions(merge: true));
+        batch.set(link, {
+          'generatorId': actor.generatorId,
+          'subscriberId': id,
+          'activationKey': key,
+        });
+        await batch.commit();
+        return SubscriptionActivationResult.linked;
+      } on FirebaseException catch (e) {
+        if (e.code != 'permission-denied' && e.code != 'not-found') rethrow;
+        // A non-imported account may still have a previously indexed number.
+      }
+    }
     try {
       return await db.runTransaction((tx) async {
         final existing = await tx.get(link);

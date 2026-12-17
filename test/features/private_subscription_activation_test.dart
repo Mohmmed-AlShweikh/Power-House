@@ -132,6 +132,30 @@ void main() {
     },
   );
 
+  test('direct numeric activation binds the existing unprepared Excel row',
+      () async {
+    final f = BillingFixture();
+    await f.seed();
+    final sid = await f.owner.addSubscriber(
+      name: 'سارة',
+      phone: '0590000002',
+      address: 'غزة',
+      number: '002',
+      startingMilli: 32000,
+      bulkImport: true,
+    );
+    final repo = SubscriptionActivationRepository(TenantStore(f.db, () => 'c'));
+    expect(await repo.claim('2'), SubscriptionActivationResult.waiting);
+    expect(await repo.claim('٠٠٢'), SubscriptionActivationResult.linked);
+    final link = (await f.owner.doc('billingLinks', 'c').get()).data()!;
+    final row = (await f.owner.doc('billingSubscribers', sid).get()).data()!;
+    expect(link['subscriberId'], sid);
+    expect(row['number'], '002');
+    expect(row['phone'], '0590000002');
+    expect(row['name'], 'سارة');
+    expect(row['previousMilli'], 32000);
+  });
+
   testWidgets(
     'single private number field and retry when record is not imported yet',
     (t) async {

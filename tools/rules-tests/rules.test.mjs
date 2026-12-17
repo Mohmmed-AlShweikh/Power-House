@@ -459,3 +459,37 @@ test('existing short numeric subscription links only to its previously authorize
   await assertSucceeds(claim(subscriber,'ca'));
   await assertFails(updateDoc(x(o,'subscriptionActivation',key),{authorizedEmail:'impostor@example.test'}));
 });
+
+test('verified consumer claims existing imported 002 without an email match or reimport', async () => {
+  const {createHash} = await import('node:crypto');
+  const hash=(gen,n)=>createHash('sha256').update(JSON.stringify([gen,n])).digest('hex');
+  const number='002', key=hash('a',number), sid='import_'+key;
+  const row={generatorId:'a',name:'سارة اختبار',phone:'0590000002',address:'غزة',number,previousMilli:456000,userId:'',active:true};
+  const badKey=hash('a','003'), badSid='import_'+badKey;
+  await env.withSecurityRulesDisabled(async ctx=>{
+    await setDoc(doc(ctx.firestore(),'billingSubscribers',sid),row);
+    await setDoc(doc(ctx.firestore(),'billingSubscribers',badSid),{...row,number:'004'});
+    await setDoc(doc(ctx.firestore(),'cycleBills','old-bill'),{generatorId:'a',subscriberId:sid,userId:'',published:true});
+    await setDoc(doc(ctx.firestore(),'users','other'),profile('user','a','approved','other'));
+  });
+  const claim=(f,uid,g='a',id=sid,k=key)=>{
+    const b=writeBatch(f);
+    b.set(doc(f,'subscriptionActivation',k),{generatorId:g,subscriberId:id,claimedBy:uid},{merge:true});
+    b.update(doc(f,'billingSubscribers',id),{userId:uid,activationKey:k});
+    b.set(doc(f,'billingLinks',uid),{generatorId:g,subscriberId:id,activationKey:k});
+    return b.commit();
+  };
+  const a=db('ca');
+  await assertFails(getDoc(doc(a,'billingSubscribers',sid)));
+  await assertFails(getDocs(collection(a,'billingSubscribers')));
+  await assertFails(claim(db('ca',false),'ca'));
+  await assertFails(claim(db('cb'),'cb'));
+  await assertFails(claim(a,'ca','a',badSid,badKey));
+  await assertFails(updateDoc(doc(a,'billingSubscribers',sid),{userId:'ca',activationKey:key}));
+  await assertSucceeds(claim(a,'ca'));
+  const data=(await assertSucceeds(getDoc(doc(a,'billingSubscribers',sid)))).data();
+  for(const k of ['name','phone','number','previousMilli'])assert.equal(data[k],row[k]);
+  await assertSucceeds(getDoc(doc(a,'cycleBills','old-bill')));
+  await assertFails(getDoc(doc(db('other'),'billingSubscribers',sid)));
+  await assertFails(claim(db('other'),'other'));
+});

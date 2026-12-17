@@ -18,8 +18,6 @@ import '../metering/providers.dart';
 import 'providers.dart';
 import 'repository.dart';
 import 'selectors.dart';
-import 'subscription_number.dart';
-import 'subscriber_activation_email_sheet.dart';
 
 typedef SubscriberMeter = ({String id, Map<String, dynamic> data});
 
@@ -436,12 +434,6 @@ class _OwnerSubscriberCard extends ConsumerWidget {
                       value: 'reader',
                       child: Text('إسناد قارئ'),
                     ),
-                    if (!linked && d?['active'] == true &&
-                        numericSubscriptionNumber('${d?['number'] ?? ''}'))
-                      const PopupMenuItem(
-                        value: 'activation-email',
-                        child: Text('تحديد بريد التفعيل'),
-                      ),
                   ],
                   const PopupMenuItem(value: 'edit', child: Text('تعديل')),
                   if (profile != null) ...[
@@ -540,19 +532,6 @@ class _OwnerSubscriberCard extends ConsumerWidget {
               context,
               () =>
                   ref.read(roundsRepositoryProvider).assignReader(row.id, uid));
-        }
-      case 'activation-email':
-        if (row == null) return;
-        final repo = ref.read(roundsRepositoryProvider);
-        final saved = await showSubscriberActivationEmailSheet(
-          context,
-          subscriberName: name,
-          save: (email) => repo.prepareNumericSubscription(row.id, email),
-        );
-        if (saved == true && context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('تم حفظ بريد التفعيل')),
-          );
         }
       case 'edit':
         final canEditPhone =

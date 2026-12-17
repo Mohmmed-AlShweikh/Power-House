@@ -139,7 +139,34 @@ service cloud.firestore {
         previous.get('activationKey','') == key && previous.userId == '' &&
         next.userId == uid && next.get('activationKey','') == key;
     }
+    // Old Excel rows already have a deterministic document ID, even when
+    // they have no activation ticket. Verify the stored number server-side
+    // and permit exactly one atomic claim within the consumer's own tenant.
+    function directNumericRow(data, sid, key) {
+      return activationKeyShape(key) && data.generatorId == gid(me()) &&
+        data.generatorId.matches('^[A-Za-z0-9_-]+$') &&
+        sid == 'import_' + key && data.number.matches('^[0-9]{1,80}$') &&
+        hashing.sha256('["' + data.generatorId + '","' + data.number + '"]').toHexString().lower() == key &&
+        data.active == true && data.userId == '' && data.get('activationKey','') in ['', key];
+    }
+    function directNumericClaim(sid, key) {
+      let before = get(billingSubscriberPath(sid)).data;
+      let after = getAfter(billingSubscriberPath(sid)).data;
+      let ticket = getAfter(activationPath(key)).data;
+      let link = getAfter(billingLinkPath(request.auth.uid)).data;
+      return approved() && consumer(me()) && !exists(billingLinkPath(request.auth.uid)) &&
+        directNumericRow(before, sid, key) && after.userId == request.auth.uid &&
+        after.get('activationKey','') == key &&
+        ticket.generatorId == gid(me()) && ticket.subscriberId == sid &&
+        ticket.claimedBy == request.auth.uid && link.generatorId == gid(me()) &&
+        link.subscriberId == sid && link.activationKey == key;
+    }
     match /subscriptionActivation/{key} {
+      allow create: if request.resource.data.keys().hasOnly(['generatorId','subscriberId','claimedBy']) &&
+        directNumericClaim(request.resource.data.subscriberId, key);
+      allow update: if resource.data.claimedBy == '' && resource.data.generatorId == gid(me()) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedBy']) &&
+        directNumericClaim(resource.data.subscriberId, key);
       allow get: if (owner() && (!exists(activationPath(key)) || same(resource.data))) ||
         (approved() && consumer(me()) && same(resource.data) && resource.data.claimedBy == '' &&
           canUseActivation(resource.data) && get(billingSubscriberPath(resource.data.subscriberId)).data.get('activationKey','') == key &&
@@ -174,6 +201,12 @@ service cloud.firestore {
         validActivationEmail(ticket);
     }
     match /billingSubscribers/{id} {
+      allow get: if approved() && consumer(me()) && same(resource.data) && resource.data.active == true &&
+        resource.data.userId == request.auth.uid &&
+        get(billingLinkPath(request.auth.uid)).data.subscriberId == id &&
+        get(billingLinkPath(request.auth.uid)).data.generatorId == gid(me());
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['userId','activationKey']) &&
+        directNumericClaim(id, request.resource.data.get('activationKey',''));
       allow get: if cycleOwner(resource.data) || (owner() && !exists(/databases/$(database)/documents/billingSubscribers/$(id)));
       allow list: if cycleOwner(resource.data);
       allow update: if cycleOwner(resource.data) && resource.data.active == true &&
@@ -195,6 +228,9 @@ service cloud.firestore {
         activationBeforeAndAfter(resource.data.get('activationKey',''), id, request.auth.uid);
     }
     match /billingLinks/{uid} {
+      allow create: if signed() && uid == request.auth.uid &&
+        request.resource.data.keys().hasOnly(['generatorId','subscriberId','activationKey']) &&
+        directNumericClaim(request.resource.data.subscriberId, request.resource.data.activationKey);
       allow get: if (signed() && uid == request.auth.uid) || (owner() && consumerMember(uid,gid(me())));
       allow create: if cycleOwner(request.resource.data) && consumerMember(uid,gid(me())) && getAfter(/databases/$(database)/documents/billingSubscribers/$(request.resource.data.subscriberId)).data.userId == uid && request.resource.data.keys().hasOnly(['generatorId','subscriberId']);
       allow create: if approved() && consumer(me()) && uid == request.auth.uid &&

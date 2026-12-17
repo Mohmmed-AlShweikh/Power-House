@@ -31,6 +31,7 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen>
       current = TextEditingController();
   final phone = TextEditingController(), id = TextEditingController();
   final invite = TextEditingController();
+  final generatorName = TextEditingController();
   bool busy = false, reauthenticated = false, resetSent = false;
   int resendSeconds = 0;
   Timer? resendTimer;
@@ -152,7 +153,16 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen>
     WidgetsBinding.instance.removeObserver(this);
     resendTimer?.cancel();
     autoLoginTimer?.cancel();
-    for (final c in [email, password, confirm, current, phone, id, invite]) {
+    for (final c in [
+      email,
+      password,
+      confirm,
+      current,
+      phone,
+      id,
+      invite,
+      generatorName
+    ]) {
       c.dispose();
     }
     super.dispose();
@@ -200,6 +210,11 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen>
               password.text,
               invite.text.trim().toLowerCase(),
             );
+          } else if (ref.read(enrollmentRoleProvider) == UserRole.consumer) {
+            final name = generatorName.text.trim();
+            if (name.isEmpty) throw const CredentialFailure('أدخل اسم المولد');
+            await service.registerConsumerEmail(
+                email.text.trim(), password.text, name);
           } else {
             await service.registerEmail(
               email.text.trim(),
@@ -268,10 +283,10 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen>
                 role == UserRole.admin
                     ? '/admin'
                     : role == UserRole.meterReader
-                    ? '/reader'
-                    : role == UserRole.superAdmin
-                    ? '/super_admin'
-                    : '/consumer',
+                        ? '/reader'
+                        : role == UserRole.superAdmin
+                            ? '/super_admin'
+                            : '/consumer',
               );
               messenger?.showSnackBar(
                 const SnackBar(content: Text('تم حفظ بيانات الحساب')),
@@ -289,6 +304,8 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen>
         ? ref.watch(enrollmentRoleProvider)
         : null;
     final registeringReader = role == UserRole.meterReader;
+    final registeringConsumer = role == UserRole.consumer;
+    final singlePassword = registeringReader || registeringConsumer;
 
     final title = switch (mode) {
       CredentialMode.login => 'تسجيل الدخول',
@@ -313,7 +330,7 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen>
             'أنشئ حسابك بالبريد الإلكتروني، ثم سجّل بيانات المولد.',
           UserRole.meterReader =>
             'أدخل رمز الدعوة من صاحب المولد، ثم أكّد بريدك لبدء قراءة العدادات.',
-          _ => 'أنشئ حسابك بالبريد الإلكتروني، ثم اختر المولد وتابع التسجيل.',
+          _ => 'أدخل اسم المولّد وأكّد بريدك، ثم فعّل الاشتراك برقمه.',
         }),
         const SizedBox(height: PortalTokens.md),
         Wrap(
@@ -340,6 +357,14 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen>
           ],
         ),
         const SizedBox(height: PortalTokens.lg),
+        if (registeringConsumer) ...[
+          PortalInput(
+            key: const ValueKey('consumer-generator-name'),
+            label: 'اسم المولّد',
+            controller: generatorName,
+          ),
+          const SizedBox(height: PortalTokens.lg),
+        ],
         if (registeringReader) ...[
           TextField(
             key: const ValueKey('reader-invite'),
@@ -367,15 +392,15 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen>
           onPressed: busy || resendSeconds > 0
               ? null
               : () => run(() async {
-                  await service.sendVerification();
-                  if (mounted) startCooldown(60);
-                  if (mounted) {
-                    setState(
-                      () => notice =
-                          'أُرسلت رسالة التحقق. راجع البريد غير المرغوب أيضاً.',
-                    );
-                  }
-                }),
+                    await service.sendVerification();
+                    if (mounted) startCooldown(60);
+                    if (mounted) {
+                      setState(
+                        () => notice =
+                            'أُرسلت رسالة التحقق. راجع البريد غير المرغوب أيضاً.',
+                      );
+                    }
+                  }),
           child: Text(
             resendSeconds > 0
                 ? 'إعادة إرسال رسالة التحقق ($resendSeconds ث)'
@@ -427,9 +452,9 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen>
           onPressed: busy
               ? null
               : () => run(() async {
-                  await service.reauthenticatePassword(current.text);
-                  if (mounted) setState(() => reauthenticated = true);
-                }),
+                    await service.reauthenticatePassword(current.text);
+                    if (mounted) setState(() => reauthenticated = true);
+                  }),
           child: const Text('التحقق من الحساب'),
         ),
         PortalNumericField(
@@ -458,10 +483,10 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen>
               ? 'كلمة مرور جديدة (اختياري)'
               : 'كلمة المرور',
           enabled: !busy,
-          action: mode == CredentialMode.login || registeringReader
+          action: mode == CredentialMode.login || singlePassword
               ? TextInputAction.done
               : TextInputAction.next,
-          onSubmitted: mode == CredentialMode.login || registeringReader
+          onSubmitted: mode == CredentialMode.login || singlePassword
               ? (_) => submit()
               : null,
           hints: mode == CredentialMode.login
@@ -471,7 +496,7 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen>
         if (mode != CredentialMode.login) ...[
           const SizedBox(height: PortalTokens.sm),
           Text(
-            registeringReader
+            singlePassword
                 ? '8 أحرف على الأقل، تشمل حرفاً ورقماً.'
                 : passwordRules,
           ),
@@ -479,13 +504,13 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen>
             Text(
               passwordError(
                     password.text,
-                    registeringReader ? password.text : confirm.text,
+                    singlePassword ? password.text : confirm.text,
                     id.text.trim(),
                     phone.text.trim(),
                   ) ??
                   'كلمة المرور تستوفي الشروط',
             ),
-          if (!registeringReader) ...[
+          if (!singlePassword) ...[
             const SizedBox(height: PortalTokens.md),
             PortalPasswordField(
               key: const ValueKey('password-confirm'),
@@ -506,20 +531,19 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen>
         label: switch (mode) {
           CredentialMode.login => 'تسجيل الدخول',
           CredentialMode.create => 'إنشاء الحساب وإرسال التحقق',
-          CredentialMode.recover =>
-            resetSent
-                ? (resendSeconds > 0
-                      ? 'إعادة الإرسال ($resendSeconds ث)'
-                      : 'إعادة الإرسال')
-                : 'إرسال رابط الاستعادة',
+          CredentialMode.recover => resetSent
+              ? (resendSeconds > 0
+                  ? 'إعادة الإرسال ($resendSeconds ث)'
+                  : 'إعادة الإرسال')
+              : 'إرسال رابط الاستعادة',
           CredentialMode.verify => 'تحققت من البريد',
           CredentialMode.manage => 'حفظ التغييرات',
         },
         busy: busy,
         onPressed:
             mode == CredentialMode.recover && resetSent && resendSeconds > 0
-            ? null
-            : submit,
+                ? null
+                : submit,
       ),
       if (mode == CredentialMode.login) ...[
         TextButton(
@@ -551,8 +575,8 @@ class _CredentialScreenState extends ConsumerState<CredentialScreen>
             ref.read(authProvider).profile?.role == UserRole.admin
                 ? '/admin'
                 : ref.read(authProvider).profile?.role == UserRole.meterReader
-                ? '/reader'
-                : '/consumer',
+                    ? '/reader'
+                    : '/consumer',
           ),
           child: const Text('رجوع'),
         ),

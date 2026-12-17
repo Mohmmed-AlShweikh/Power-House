@@ -37,11 +37,14 @@ class _EnrollmentFormScreenState extends ConsumerState<EnrollmentFormScreen> {
   }
 
   Future<void> submit(bool owner) async {
-    final issue=contactError(contactPhone.text,nationalId.text,requiredPhone:owner);
-    if(issue!=null){setState(()=>error=issue);return;}
+    final issue =
+        contactError(contactPhone.text, nationalId.text, requiredPhone: owner);
+    if (issue != null) {
+      setState(() => error = issue);
+      return;
+    }
 
-    if (name.text.trim().isEmpty ||
-        (owner && sector.text.trim().isEmpty) ||
+    if ((owner && (name.text.trim().isEmpty || sector.text.trim().isEmpty)) ||
         (!owner && selectedId.isEmpty)) {
       setState(() => error = 'أكمل البيانات واختر المولد');
       return;
@@ -67,10 +70,10 @@ class _EnrollmentFormScreenState extends ConsumerState<EnrollmentFormScreen> {
       final auth = ref.read(authProvider.notifier);
       if (owner) {
         await auth.enrollOwner(name.text.trim(), sector.text.trim(),
-            phone: normalizeMobile(contactPhone.text), idNumber: normalizeDigits(nationalId.text).trim());
+            phone: normalizeMobile(contactPhone.text),
+            idNumber: normalizeDigits(nationalId.text).trim());
       } else {
-        await auth.enrollConsumer(name.text.trim(), selectedId,
-            phone: normalizeMobile(contactPhone.text), idNumber: normalizeDigits(nationalId.text).trim());
+        await auth.enrollConsumer('مشترك', selectedId);
       }
     } catch (e) {
       if (mounted) {
@@ -94,22 +97,21 @@ class _EnrollmentFormScreenState extends ConsumerState<EnrollmentFormScreen> {
               label: 'البريد الإلكتروني',
               value: ref.watch(authProvider).user?.email ?? '—'),
           const SizedBox(height: PortalTokens.lg),
-          PortalInput(
-              label: owner ? 'اسم المولد' : 'الاسم الكامل', controller: name),
-          const SizedBox(height: PortalTokens.lg),
-          PortalInput(
-              label: owner ? 'هاتف التواصل (مطلوب)' : 'هاتف التواصل (اختياري)',
-              controller: contactPhone,
-              keyboardType: TextInputType.phone),
-          const SizedBox(height: PortalTokens.lg),
-          PortalInput(
-              label: 'رقم الهوية (اختياري وخاص)',
-              controller: nationalId,
-              keyboardType: TextInputType.number),
-          const SizedBox(height: PortalTokens.lg),
-          if (owner)
-            PortalInput(label: 'القطاع / الحي', controller: sector)
-          else ...[
+          if (owner) ...[
+            PortalInput(label: 'اسم المولد', controller: name),
+            const SizedBox(height: PortalTokens.lg),
+            PortalInput(
+                label: 'هاتف التواصل (مطلوب)',
+                controller: contactPhone,
+                keyboardType: TextInputType.phone),
+            const SizedBox(height: PortalTokens.lg),
+            PortalInput(
+                label: 'رقم الهوية (اختياري وخاص)',
+                controller: nationalId,
+                keyboardType: TextInputType.number),
+            const SizedBox(height: PortalTokens.lg),
+            PortalInput(label: 'القطاع / الحي', controller: sector),
+          ] else ...[
             const PortalSection('المولدات المتاحة'),
             ...ref.watch(generatorDirectoryProvider).when(
                 loading: () => [const PortalLoadingState()],
@@ -179,7 +181,9 @@ class _EnrollmentFormScreenState extends ConsumerState<EnrollmentFormScreen> {
           const SizedBox(height: PortalTokens.xl),
           if (error != null) PortalErrorState(error!),
           PortalActionButton(
-              label: 'إكمال التسجيل', busy: busy, onPressed: () => submit(owner)),
+              label: 'إكمال التسجيل',
+              busy: busy,
+              onPressed: () => submit(owner)),
           TextButton(
               onPressed: busy
                   ? null

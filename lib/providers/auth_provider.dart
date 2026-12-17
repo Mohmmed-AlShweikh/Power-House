@@ -1,4 +1,5 @@
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/generator_model.dart';
 import '../features/metering/repository.dart';
 import '../services/contact_fields.dart';
 import 'dart:async';
@@ -183,6 +184,16 @@ class AuthNotifier extends StateNotifier<AuthState> {
               // consumer enrollment when an invite is invalid or offline.
             }
           }
+          if (!pendingReaderEnrollment && code == null && !doc.exists) {
+            try {
+              if (await _completeConsumerEnrollment(uid)) {
+                doc =
+                    await userRef.get(const GetOptions(source: Source.server));
+              }
+            } catch (_) {
+              // Without a unique or available match, show only the generator picker.
+            }
+          }
         }
         apply(doc);
       }
@@ -255,6 +266,32 @@ class AuthNotifier extends StateNotifier<AuthState> {
     await _loadAndCheckProfile(user.uid);
   }
 
+  Future<bool> _completeConsumerEnrollment(String uid) async {
+    final prefs = await SharedPreferences.getInstance();
+    final name = prefs.getString(pendingConsumerGeneratorKey(uid))?.trim();
+    final user = _auth.currentUser;
+    if (name == null || name.isEmpty || user?.uid != uid || user?.email == null)
+      return false;
+    final directory = await _db
+        .collection('generatorDirectory')
+        .where('status', isEqualTo: 'approved')
+        .where('subscriptionStatus', isEqualTo: 'active')
+        .get(const GetOptions(source: Source.server));
+    final matches = directory.docs.where((entry) {
+      final g = GeneratorAccount.fromMap(entry.id, entry.data());
+      return g.available && g.name.trim().toLowerCase() == name.toLowerCase();
+    }).toList();
+    if (matches.length != 1 || _auth.currentUser?.uid != uid) return false;
+    await TenantStore(_db, () => _auth.currentUser?.uid).enrollConsumer(
+        uid: uid,
+        phone: '',
+        name: 'مشترك',
+        generatorId: matches.single.id,
+        email: user!.email!);
+    await prefs.remove(pendingConsumerGeneratorKey(uid));
+    return true;
+  }
+
   Future<String?> _readPendingReaderInvite(String uid) async {
     try {
       return (await SharedPreferences.getInstance())
@@ -275,7 +312,10 @@ class AuthNotifier extends StateNotifier<AuthState> {
     final suffix = uid.length > 4 ? uid.substring(uid.length - 4) : uid;
     await MeteringRepository(
       TenantStore(_db, () => _auth.currentUser?.uid),
-    ).join(uid: uid, email: user!.email!, code: code,
+    ).join(
+        uid: uid,
+        email: user!.email!,
+        code: code,
         name: 'عامل قراءة ($suffix)');
     try {
       await (await SharedPreferences.getInstance())
@@ -301,14 +341,16 @@ class AuthNotifier extends StateNotifier<AuthState> {
     final data = <String, dynamic>{};
     if (name != null) data['name'] = name;
     if (address != null) data['address'] = address;
-    final issue=contactError(phone??state.profile?.phone??'',idNumber??state.profile?.idNumber??'');
-    if(issue!=null)throw CredentialFailure(issue);
+    final issue = contactError(phone ?? state.profile?.phone ?? '',
+        idNumber ?? state.profile?.idNumber ?? '');
+    if (issue != null) throw CredentialFailure(issue);
     if (phone != null) data['phone'] = normalizeMobile(phone);
-    if(idNumber!=null)data['idNumber']=normalizeDigits(idNumber).trim();
+    if (idNumber != null) data['idNumber'] = normalizeDigits(idNumber).trim();
     if (data.isNotEmpty) {
       final userRef = _db.collection('users').doc(uid);
       if (state.profile?.role == UserRole.meterReader &&
-          name != null && name != state.profile?.name) {
+          name != null &&
+          name != state.profile?.name) {
         // Keep the label the owner selects in bulk assignments in sync.
         final batch = _db.batch()
           ..update(userRef, data)

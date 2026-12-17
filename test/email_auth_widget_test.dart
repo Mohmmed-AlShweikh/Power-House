@@ -282,6 +282,7 @@ void main() {
         (t) async {
       final service = FakeCredentials();
       await boot(t, CredentialMode.create, service, brightness);
+      await tap(t, 'صاحب مولد');
       await field(t, 'email', 'new@example.com');
       await field(t, 'password', 'weak');
       await field(t, 'password-confirm', 'weak');
@@ -289,18 +290,39 @@ void main() {
       expect(service.submittedEmail, isNull);
       await field(t, 'password', 'Strong123');
       await field(t, 'password-confirm', 'Strong123');
-      await tap(t, 'صاحب مولد');
       await tap(t, 'إنشاء الحساب وإرسال التحقق');
       expect(service.submittedEmail, 'new@example.com');
     });
-    testWidgets('worker registers with only invite, email and password ${brightness.name}',
+    testWidgets(
+        'consumer enters generator, email and one password ${brightness.name}',
+        (t) async {
+      final service = FakeCredentials();
+      await boot(t, CredentialMode.create, service, brightness);
+      expect(find.byType(TextField), findsNWidgets(3));
+      expect(find.byKey(const ValueKey('password-confirm')), findsNothing);
+      await field(t, 'email', 'subscriber@example.com');
+      await field(t, 'password', 'Strong123');
+      await tap(t, 'إنشاء الحساب وإرسال التحقق');
+      expect(service.submittedEmail, isNull);
+      expect(find.text('أدخل اسم المولد'), findsOneWidget);
+      final generatorInput = find.descendant(
+          of: find.byKey(const ValueKey('consumer-generator-name')),
+          matching: find.byType(TextField));
+      await t.ensureVisible(generatorInput);
+      await t.enterText(generatorInput, 'مولد النور');
+      await tap(t, 'إنشاء الحساب وإرسال التحقق');
+      expect(service.submittedEmail, 'subscriber@example.com');
+    });
+    testWidgets(
+        'worker registers with only invite, email and password ${brightness.name}',
         (t) async {
       final service = FakeCredentials();
       await boot(t, CredentialMode.create, service, brightness);
       await tap(t, 'عامل قراءة');
       expect(find.byType(TextField), findsNWidgets(3));
       expect(find.byKey(const ValueKey('password-confirm')), findsNothing);
-      expect(find.textContaining('أكّد بريدك لبدء قراءة العدادات'), findsOneWidget);
+      expect(find.textContaining('أكّد بريدك لبدء قراءة العدادات'),
+          findsOneWidget);
       await field(t, 'reader-invite', 'missing');
       await field(t, 'email', 'reader@example.com');
       await field(t, 'password', 'Strong123');

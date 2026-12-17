@@ -1,4 +1,5 @@
 import '../../widgets/generator_schedule_panel.dart';
+import '../../../features/rounds/subscription_activation.dart';
 import '../../widgets/profile_edit_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,6 +23,9 @@ class HomeTab extends ConsumerWidget {
     final auth = ref.watch(authProvider);
     final profile = auth.profile;
     final uid = profile?.uid ?? '';
+    final linked = ref.watch(myActivatedSubscriberProvider).valueOrNull;
+    final name = linked?['name'] as String? ?? profile?.name ?? 'زائر';
+    final address = linked?['address'] as String? ?? profile?.address ?? '';
     final theme = Theme.of(context);
 
     final generator = settledValue<GeneratorState?>(
@@ -95,7 +99,7 @@ class HomeTab extends ConsumerWidget {
                 PortalIdentityBar(
                   title: 'الرئيسية',
                   subtitle:
-                      '${_greeting()}، ${profile?.name ?? 'زائر'}${(profile?.address ?? '').isNotEmpty ? '\n${profile!.address}' : ''}',
+                      '${_greeting()}، $name${address.isNotEmpty ? '\n$address' : ''}',
                   actions: [NotificationBell(iconColor: palette.onSurface)],
                 ),
                 Expanded(
@@ -109,7 +113,7 @@ class HomeTab extends ConsumerWidget {
                     ),
                     children: [
                       GeneratorSchedulePanel(schedule: generator?.schedule),
-                      const ContactCompletionPrompt(),
+                      if (linked == null) const ContactCompletionPrompt(),
                       PortalSection('الاستهلاك الشهري ($currentMonth)'),
                       PortalMetricPair(
                         first: PortalMetric(
@@ -161,15 +165,15 @@ class HomeTab extends ConsumerWidget {
                         child: alertsLoading
                             ? const PortalLoadingState()
                             : recentAlerts.isEmpty
-                            ? const PortalEmptyState(
-                                'لا توجد تنبيهات',
-                                icon: Icons.notifications_none,
-                              )
-                            : Column(
-                                children: recentAlerts
-                                    .map((a) => _AlertItem(alert: a))
-                                    .toList(),
-                              ),
+                                ? const PortalEmptyState(
+                                    'لا توجد تنبيهات',
+                                    icon: Icons.notifications_none,
+                                  )
+                                : Column(
+                                    children: recentAlerts
+                                        .map((a) => _AlertItem(alert: a))
+                                        .toList(),
+                                  ),
                       ),
                     ],
                   ),
@@ -196,20 +200,20 @@ class _AlertItem extends StatelessWidget {
   const _AlertItem({required this.alert});
 
   IconData get _icon => switch (alert.type) {
-    AlertType.generatorOn => Icons.power,
-    AlertType.generatorOff => Icons.power_off,
-    AlertType.lowFuel => Icons.local_gas_station,
-    AlertType.newBill || AlertType.roundReadingsComplete => Icons.receipt,
-    AlertType.receiptApproved => Icons.check_circle,
-    AlertType.receiptRejected => Icons.cancel,
-    AlertType.newSubscriber => Icons.person_add,
-    AlertType.complaint => Icons.report,
-    AlertType.newOwnerRequest => Icons.person_add_alt_1,
-    AlertType.newConsumerRequest => Icons.person_add,
-    AlertType.requestApproved => Icons.check_circle,
-    AlertType.requestRejected => Icons.cancel,
-    AlertType.passwordReset => Icons.lock_reset,
-  };
+        AlertType.generatorOn => Icons.power,
+        AlertType.generatorOff => Icons.power_off,
+        AlertType.lowFuel => Icons.local_gas_station,
+        AlertType.newBill || AlertType.roundReadingsComplete => Icons.receipt,
+        AlertType.receiptApproved => Icons.check_circle,
+        AlertType.receiptRejected => Icons.cancel,
+        AlertType.newSubscriber => Icons.person_add,
+        AlertType.complaint => Icons.report,
+        AlertType.newOwnerRequest => Icons.person_add_alt_1,
+        AlertType.newConsumerRequest => Icons.person_add,
+        AlertType.requestApproved => Icons.check_circle,
+        AlertType.requestRejected => Icons.cancel,
+        AlertType.passwordReset => Icons.lock_reset,
+      };
 
   String _timeAgo(DateTime dt) {
     final diff = DateTime.now().difference(dt);
@@ -223,11 +227,11 @@ class _AlertItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => PortalRecordRow(
-    title: alert.title,
-    subtitle: alert.body,
-    icon: _icon,
-    trailing: _timeAgo(alert.createdAt),
-    statusLabel: alert.read ? 'مقروء' : 'جديد',
-    statusTone: alert.read ? PortalTone.stopped : PortalTone.warning,
-  );
+        title: alert.title,
+        subtitle: alert.body,
+        icon: _icon,
+        trailing: _timeAgo(alert.createdAt),
+        statusLabel: alert.read ? 'مقروء' : 'جديد',
+        statusTone: alert.read ? PortalTone.stopped : PortalTone.warning,
+      );
 }

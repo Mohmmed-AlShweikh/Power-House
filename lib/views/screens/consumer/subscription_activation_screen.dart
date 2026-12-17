@@ -62,42 +62,41 @@ class _SubscriptionActivationScreenState
 
   @override
   Widget build(BuildContext context) => PortalPage(
-    title: waiting ? 'اشتراكك بانتظار التفعيل' : 'تفعيل الاشتراك',
-    subtitle: 'أدخل رقم الاشتراك الذي استلمته من صاحب المولد.',
-    reserveNavigation: false,
-    children: [
-      TextField(
-        key: const ValueKey('private-subscription-number'),
-        controller: number,
-        enabled: !busy,
-        keyboardType: TextInputType.number,
-        textDirection: TextDirection.ltr,
-        autocorrect: false,
-        enableSuggestions: false,
-        decoration: const InputDecoration(labelText: 'رقم الاشتراك'),
-        textInputAction: TextInputAction.done,
-        onSubmitted: (_) => submit(),
-      ),
-      const SizedBox(height: PortalTokens.md),
-      if (waiting)
-        const PortalPanel(
-          child: Text(
-            'لم يكتمل التفعيل. تأكد من الرقم، أو اطلب من صاحب المولد مطابقة بريد التفعيل مع البريد الذي أكدته. لا تحتاج إلى التسجيل من جديد.',
+        title: waiting ? 'اشتراكك بانتظار التفعيل' : 'تفعيل الاشتراك',
+        subtitle: 'أدخل رقم الاشتراك الذي استلمته من صاحب المولد.',
+        reserveNavigation: false,
+        children: [
+          TextField(
+            key: const ValueKey('private-subscription-number'),
+            controller: number,
+            enabled: !busy,
+            keyboardType: TextInputType.number,
+            textDirection: TextDirection.ltr,
+            autocorrect: false,
+            enableSuggestions: false,
+            decoration: const InputDecoration(labelText: 'رقم الاشتراك'),
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => submit(),
           ),
-        ),
-      if (error != null) PortalErrorState(error!),
-      const SizedBox(height: PortalTokens.md),
-      PortalActionButton(
-        label: waiting ? 'إعادة المحاولة' : 'تفعيل الاشتراك',
-        busy: busy,
-        onPressed: submit,
-      ),
-      TextButton(
-        onPressed: busy
-            ? null
-            : () => ref.read(authProvider.notifier).signOut(),
-        child: const Text('تسجيل الخروج'),
-      ),
-    ],
-  );
+          const SizedBox(height: PortalTokens.md),
+          if (waiting)
+            const PortalPanel(
+              child: Text(
+                'لم يكتمل التفعيل. تأكد من رقم الاشتراك والمولّد المختار. إذا لم تُضف بياناتك بعد، يمكنك المحاولة لاحقاً بدون تسجيل جديد.',
+              ),
+            ),
+          if (error != null) PortalErrorState(error!),
+          const SizedBox(height: PortalTokens.md),
+          PortalActionButton(
+            label: waiting ? 'إعادة المحاولة' : 'تفعيل الاشتراك',
+            busy: busy,
+            onPressed: submit,
+          ),
+          TextButton(
+            onPressed:
+                busy ? null : () => ref.read(authProvider.notifier).signOut(),
+            child: const Text('تسجيل الخروج'),
+          ),
+        ],
+      );
 }
