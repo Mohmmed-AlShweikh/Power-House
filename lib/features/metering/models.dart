@@ -75,7 +75,11 @@ Map<String, dynamic> readerSubscriberView(Map<String, dynamic> data) => {
   'generatorId': data['generatorId'],
   'readerUid': data['readerUid'],
   'name': data['name'],
-  'number': readerSafeSubscriptionNumber(data['number'] as String),
+  // All activation codes are private once claimed, including short numeric
+  // subscriptions. Firestore rejects worker projections that expose them.
+  'number': (data['activationKey'] as String? ?? '').isNotEmpty
+      ? ''
+      : readerSafeSubscriptionNumber(data['number'] as String),
   'previousMilli': data['previousMilli'],
 };
 

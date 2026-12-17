@@ -511,3 +511,69 @@ test('verified consumer claims existing imported 002 without an email match or r
   await assertFails(getDoc(doc(db('other'),'billingSubscribers',sid)));
   await assertFails(claim(db('other'),'other'));
 });
+
+test('closing a ten-subscriber round resumes from three without exposing a claimed numeric code', async () => {
+  const {createHash} = await import('node:crypto');
+  const gid='a', rid='resume', date=Date.UTC(2026,11,17), price=6000;
+  const ids=Array.from({length:10},(_,i)=>'s'+i);
+  const key=createHash('sha256').update(JSON.stringify([gid,'003'])).digest('hex');
+  ids[3]='import_'+key;
+  const ref=(f,col,id)=>doc(f,col,id);
+  const summaries=[['total','all'],['month','2026-12'],['day','2026-12-17'],['round',rid]];
+  const active={generatorId:gid,roundId:rid,status:'closing',date,cycleDays:10};
+  await env.withSecurityRulesDisabled(async c=>{
+    const f=c.firestore(), b=writeBatch(f);
+    b.set(ref(f,'billingRounds',rid),{generatorId:gid,status:'closing',date,cycleDays:10,settings:{},subscriberIds:ids,createdBy:'oa'});
+    b.set(ref(f,'readerRounds',gid),active);
+    b.set(ref(f,'subscriptionActivation',key),{generatorId:gid,subscriberId:ids[3],claimedBy:'ca'});
+    b.set(ref(f,'billingLinks','ca'),{generatorId:gid,subscriberId:ids[3],activationKey:key});
+    for (let i=0;i<ids.length;i++){
+      const sid=ids[i], bid=rid+'_'+sid, number=i===3?'003':String(101+i), userId=i===3?'ca':'';
+      b.set(ref(f,'billingSubscribers',sid),{generatorId:gid,name:'مشترك '+i,phone:'',address:'',number,previousMilli:1000,averageMilli:0,recentDifferences:[],readerUid:'oa',userId,active:true,lastRoundId:'',...(i===3?{activationKey:key}:{})});
+      b.set(ref(f,'readerSubscriberViews',sid),{generatorId:gid,name:'مشترك '+i,number,previousMilli:1000,readerUid:'oa'});
+      b.set(ref(f,'meterAssignments',bid),{generatorId:gid,roundId:rid,readerUid:'oa'});
+      b.set(ref(f,'meterReadings',bid),{generatorId:gid,roundId:rid,subscriberId:sid,previousMilli:1000,currentMilli:3000});
+      b.set(ref(f,'accountBalances',sid),{generatorId:gid,subscriberId:sid,userId,billedAgorot:0,collectedAgorot:0});
+    }
+    await b.commit();
+  });
+  const summary=(kind,k)=>ref(dbOwner,'financeSummaries',gid+'_initial_'+kind+'_'+k);
+  const dbOwner=db('oa'), bills=collection(dbOwner,'cycleBills');
+  async function issue(sid, redact) {
+    await runTransaction(dbOwner,async tx=>{
+      const bill=ref(dbOwner,'cycleBills',rid+'_'+sid);
+      if((await tx.get(bill)).exists()) return;
+      const round=(await tx.get(ref(dbOwner,'billingRounds',rid))).data();
+      assert.equal(round.status,'closing');
+      const reading=(await tx.get(ref(dbOwner,'meterReadings',rid+'_'+sid))).data();
+      const sub=ref(dbOwner,'billingSubscribers',sid), s=(await tx.get(sub)).data();
+      const bal=ref(dbOwner,'accountBalances',sid), balance=(await tx.get(bal)).data();
+      await tx.get(ref(dbOwner,'financeControl',gid));
+      const before=await Promise.all(summaries.map(([kind,k])=>tx.get(summary(kind,k))));
+      for(const [i,[kind,k]] of summaries.entries()){
+        const next=(before[i].data()?.billedAgorot ?? 0)+price;
+        tx.set(summary(kind,k),{generatorId:gid,generation:'initial',kind,key:k,billedAgorot:next,collectedAgorot:0,outstandingAgorot:next,costAgorot:0,fuelAgorot:0,maintenanceAgorot:0,wagesAgorot:0,equipmentAgorot:0,otherAgorot:0});
+      }
+      tx.set(bill,{generatorId:gid,subscriberId:sid,roundId:rid,userId:s.userId,name:s.name,date,snapshot:{amountAgorot:price},amountAgorot:price,paidAgorot:0,paymentSequence:0,pendingPaymentId:'',published:false,status:'unpaid',revision:0});
+      tx.update(bal,{billedAgorot:balance.billedAgorot+price});
+      tx.update(sub,{previousMilli:reading.currentMilli,lastRoundId:rid,recentDifferences:[2000],averageMilli:2000});
+      tx.set(ref(dbOwner,'readerSubscriberViews',sid),{generatorId:gid,readerUid:s.readerUid,name:s.name,number:redact && s.activationKey?'':s.number,previousMilli:reading.currentMilli});
+    },{maxAttempts:1});
+  }
+  const issued=()=>getDocs(query(bills,where('generatorId','==',gid),where('roundId','==',rid)));
+  for(const sid of ids.slice(0,3))await assertSucceeds(issue(sid,false));
+  const before=new Map((await issued()).docs.map(x=>[x.id,x.data()]));
+  assert.equal(before.size,3);
+  await assertFails(issue(ids[3],false));
+  assert.equal((await issued()).size,3);
+  for(const sid of ids)await assertSucceeds(issue(sid,true));
+  const final=new Map((await issued()).docs.map(x=>[x.id,x.data()]));
+  assert.equal(final.size,10);
+  for(const [id,value] of before) assert.deepEqual(final.get(id),value);
+  assert.equal((await getDoc(summary('round',rid))).data().billedAgorot,10*price);
+  assert.equal((await getDoc(ref(dbOwner,'readerSubscriberViews',ids[3]))).data().number,'');
+  const close=writeBatch(dbOwner);
+  close.update(ref(dbOwner,'billingRounds',rid),{status:'closed'});
+  close.update(ref(dbOwner,'readerRounds',gid),{status:'closed'});
+  await assertSucceeds(close.commit());
+});

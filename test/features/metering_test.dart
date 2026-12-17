@@ -29,6 +29,13 @@ void main() {
     expect(item.matches('001'), true);
     expect(item.matches('059'), false);
     expect(item.previousMilli, 30123);
+    final protected = readerSubscriberView({
+      ...projected,
+      'number': '003',
+      'activationKey': 'claimed-key',
+    });
+    expect(protected['number'], isEmpty);
+    expect(protected.keys, unorderedEquals(projected.keys));
   });
 
   test('unclaimed worker does not land in subscriber onboarding', () {
