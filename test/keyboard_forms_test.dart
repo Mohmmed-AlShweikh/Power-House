@@ -168,10 +168,10 @@ void main() {
       }
 
       await tap(find.byKey(const ValueKey('nav-المشتركون')));
-      await tap(find.widgetWithIcon(OutlinedButton, Icons.edit_outlined).first);
-      await keyboard(tester, find.byType(TextField).last, inset);
-      await reachable(
-          tester, find.widgetWithText(ElevatedButton, 'حفظ'), inset);
+      await tap(find.byTooltip('إجراءات المشترك'));
+      await tap(find.text('تعديل'));
+      await keyboard(tester, find.widgetWithText(TextField, 'الحي / العنوان'), inset);
+      await reachable(tester, find.text('حفظ'), inset);
       await close();
       await tap(find.byKey(const ValueKey('nav-الفواتير')));
       await tap(find.text('إضافة فاتورة'));

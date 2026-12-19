@@ -1,4 +1,5 @@
 import '../../widgets/profile_edit_sheet.dart';
+import '../../../features/rounds/subscription_activation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -20,74 +21,64 @@ class ProfileTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final profile = ref.watch(authProvider).profile;
+    final attached = ref.watch(myActivatedSubscriberProvider).valueOrNull;
+    final name = attached?['name'] as String? ?? profile?.name ?? 'مستخدم';
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
-    final initials = (profile?.name.isNotEmpty == true)
-        ? profile!.name[0].toUpperCase()
-        : '؟';
+    final initials =
+        name.isNotEmpty ? name.characters.first.toUpperCase() : '؟';
 
-    return PortalPage(
-        title: 'الملف',
-        subtitle: profile?.name ?? 'مستخدم',
-        actions: const [
-          NotificationBell()
-        ],
-        children: [
-          PortalPanel(
-              child: Row(children: [
-            CircleAvatar(
-                radius: PortalTokens.xl,
-                backgroundColor: theme.colorScheme.primaryContainer,
-                child: Text(initials,
-                    style: theme.textTheme.headlineMedium
-                        ?.copyWith(color: theme.colorScheme.primary))),
-            const SizedBox(width: PortalTokens.lg),
-            Expanded(
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                  Text(
-                      profile?.name.isNotEmpty == true
-                          ? profile!.name
-                          : 'مستخدم',
-                      style: theme.textTheme.titleLarge),
-                  Text(profile?.role == UserRole.admin ? 'صاحب مولد' : 'مستهلك',
-                      style: theme.textTheme.bodySmall),
-                ])),
-          ])),
-          const ContactCompletionPrompt(),
-          const PortalSection('بيانات الحساب'),
-          _InfoCard(),
-          const SizedBox(height: PortalTokens.xl),
-          _SettingsGroup(title: 'الحساب', items: [
-            _SettingsItem(Icons.edit_outlined, 'تعديل البيانات',
-                theme.colorScheme.primary, () {
-              _showEditSheet(context, ref);
-            }),
-          ]),
-          const SizedBox(height: PortalTokens.xl),
-          _ThemeToggleCard(isDark: isDark, ref: ref),
-          const SizedBox(height: PortalTokens.xl),
-          _SettingsGroup(title: 'الدعم', items: [
-            _SettingsItem(
-                Icons.report_problem_outlined,
-                'إرسال شكوى',
-                theme.colorScheme.primary,
-                () => _showComplaintSheet(context, ref)),
-            _SettingsItem(
-                Icons.history_outlined,
-                'شكاواي',
-                theme.colorScheme.primary,
-                () => _showMyComplaintsSheet(context, ref)),
-          ]),
-          const SizedBox(height: PortalTokens.xl),
-          _LogoutButton(ref: ref, context: context),
-          const SizedBox(height: PortalTokens.xl),
-          Center(
-              child: Text('بوابة المولدات v1.0.0',
-                  style: theme.textTheme.bodySmall)),
-        ]);
+    return PortalPage(title: 'الملف', subtitle: name, actions: const [
+      NotificationBell()
+    ], children: [
+      PortalPanel(
+          child: Row(children: [
+        CircleAvatar(
+            radius: PortalTokens.xl,
+            backgroundColor: theme.colorScheme.primaryContainer,
+            child: Text(initials,
+                style: theme.textTheme.headlineMedium
+                    ?.copyWith(color: theme.colorScheme.primary))),
+        const SizedBox(width: PortalTokens.lg),
+        Expanded(
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(name, style: theme.textTheme.titleLarge),
+          Text(profile?.role == UserRole.admin ? 'صاحب مولد' : 'مستهلك',
+              style: theme.textTheme.bodySmall),
+        ])),
+      ])),
+      if (attached == null) const ContactCompletionPrompt(),
+      const PortalSection('بيانات الحساب'),
+      _InfoCard(),
+      const SizedBox(height: PortalTokens.xl),
+      _SettingsGroup(title: 'الحساب', items: [
+        _SettingsItem(
+            Icons.edit_outlined, 'تعديل البيانات', theme.colorScheme.primary,
+            () {
+          _showEditSheet(context, ref);
+        }),
+      ]),
+      const SizedBox(height: PortalTokens.xl),
+      _ThemeToggleCard(isDark: isDark, ref: ref),
+      const SizedBox(height: PortalTokens.xl),
+      _SettingsGroup(title: 'الدعم', items: [
+        _SettingsItem(Icons.report_problem_outlined, 'إرسال شكوى',
+            theme.colorScheme.primary, () => _showComplaintSheet(context, ref)),
+        _SettingsItem(
+            Icons.history_outlined,
+            'شكاواي',
+            theme.colorScheme.primary,
+            () => _showMyComplaintsSheet(context, ref)),
+      ]),
+      const SizedBox(height: PortalTokens.xl),
+      _LogoutButton(ref: ref, context: context),
+      const SizedBox(height: PortalTokens.xl),
+      Center(
+          child:
+              Text('بوابة المولدات v1.0.0', style: theme.textTheme.bodySmall)),
+    ]);
   }
 
   void _showEditSheet(BuildContext context, WidgetRef ref) {
@@ -149,6 +140,9 @@ class _InfoCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final profile = ref.watch(authProvider).profile;
+    final attached = ref.watch(myActivatedSubscriberProvider).valueOrNull;
+    final reading = attached?['previousMilli'] as num?;
+    final address = attached?['address'] as String? ?? profile?.address;
     return Container(
       padding: const EdgeInsets.all(PortalTokens.lg),
       decoration: BoxDecoration(
@@ -158,11 +152,22 @@ class _InfoCard extends ConsumerWidget {
       ),
       child: Column(
         children: [
-          _InfoRow(Icons.phone, 'رقم الهاتف', profile?.phone ?? '—'),
+          _InfoRow(Icons.phone, 'رقم الهاتف',
+              attached?['phone'] as String? ?? profile?.phone ?? '—'),
+          if (attached != null) ...[
+            const Divider(),
+            _InfoRow(Icons.pin_outlined, 'رقم الاشتراك',
+                attached['number'] as String? ?? '—'),
+            if (reading != null) ...[
+              const Divider(),
+              _InfoRow(Icons.electric_meter_outlined, 'القراءة السابقة',
+                  (reading / 1000).toStringAsFixed(3)),
+            ],
+          ],
           Divider(
               height: 20, color: Theme.of(context).colorScheme.outlineVariant),
           _InfoRow(Icons.location_on_outlined, 'العنوان',
-              profile?.address?.isNotEmpty == true ? profile!.address : '—'),
+              address?.isNotEmpty == true ? address! : '—'),
           Divider(
               height: 20, color: Theme.of(context).colorScheme.outlineVariant),
           _InfoRow(Icons.badge_outlined, 'نوع الحساب',

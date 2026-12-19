@@ -1,3 +1,6 @@
+import 'package:shared_preferences/shared_preferences.dart';
+import '../models/generator_model.dart';
+import '../features/metering/repository.dart';
 import '../services/contact_fields.dart';
 import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,6 +21,7 @@ class AuthState {
   final bool needsRegistration;
   final bool needsEmailVerification;
   final String? error;
+  final bool pendingReaderEnrollment;
 
   const AuthState({
     this.user,
@@ -27,6 +31,7 @@ class AuthState {
     this.needsRegistration = false,
     this.needsEmailVerification = false,
     this.error,
+    this.pendingReaderEnrollment = false,
   });
 
   AuthState copyWith({
@@ -36,6 +41,7 @@ class AuthState {
     bool? startupResolved,
     bool? needsRegistration,
     bool? needsEmailVerification,
+    bool? pendingReaderEnrollment,
     Object? error = const _Sentinel(),
   }) =>
       AuthState(
@@ -46,6 +52,8 @@ class AuthState {
         needsRegistration: needsRegistration ?? this.needsRegistration,
         needsEmailVerification:
             needsEmailVerification ?? this.needsEmailVerification,
+        pendingReaderEnrollment:
+            pendingReaderEnrollment ?? this.pendingReaderEnrollment,
         error: error is _Sentinel ? this.error : error as String?,
       );
 }
@@ -89,6 +97,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
             loading: false,
             startupResolved: true,
             needsRegistration: false,
+            pendingReaderEnrollment: false,
             needsEmailVerification: false,
             error: const _Sentinel());
         return;
@@ -98,6 +107,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
           profile: null,
           loading: true,
           startupResolved: false,
+          pendingReaderEnrollment: false,
           needsRegistration: false);
       await _loadAndCheckProfile(u.uid);
       if (mounted && _auth.currentUser?.uid == u.uid) {
@@ -122,6 +132,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       }
       return;
     }
+    var pendingReaderEnrollment = false;
     void apply(DocumentSnapshot<Map<String, dynamic>> doc) {
       if (!mounted || _auth.currentUser?.uid != uid) return;
       if (!doc.exists) {
@@ -130,6 +141,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
             profile: null,
             needsEmailVerification: !credentials.verified,
             needsRegistration: true,
+            pendingReaderEnrollment: pendingReaderEnrollment,
             loading: false);
         return;
       }
@@ -138,6 +150,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
           profile: UserProfile.fromMap(uid, doc.data()!),
           needsEmailVerification: !credentials.verified,
           needsRegistration: false,
+          pendingReaderEnrollment: false,
           loading: false,
           error: null);
     }
@@ -152,10 +165,37 @@ class AuthNotifier extends StateNotifier<AuthState> {
           state = state.copyWith(startupResolved: true);
         }
       } else {
-        apply(await retryFirestore(() => Stream.fromFuture(_db
-            .collection('users')
-            .doc(uid)
-            .get(const GetOptions(source: Source.server)))).first);
+        final userRef = _db.collection('users').doc(uid);
+        var doc = await retryFirestore(
+          () => Stream.fromFuture(
+            userRef.get(const GetOptions(source: Source.server)),
+          ),
+        ).first;
+        if (!doc.exists && _auth.currentUser?.uid == uid) {
+          final code = await _readPendingReaderInvite(uid);
+          pendingReaderEnrollment = code != null;
+          if (code != null) {
+            try {
+              await _claimReader(uid, code);
+              doc = await userRef.get(const GetOptions(source: Source.server));
+              pendingReaderEnrollment = false;
+            } catch (_) {
+              // Remain in the worker-specific retry flow. Never downgrade to
+              // consumer enrollment when an invite is invalid or offline.
+            }
+          }
+          if (!pendingReaderEnrollment && code == null && !doc.exists) {
+            try {
+              if (await _completeConsumerEnrollment(uid)) {
+                doc =
+                    await userRef.get(const GetOptions(source: Source.server));
+              }
+            } catch (_) {
+              // Without a unique or available match, show only the generator picker.
+            }
+          }
+        }
+        apply(doc);
       }
       if (!mounted || _auth.currentUser?.uid != uid) return;
       _profileSub =
@@ -226,19 +266,102 @@ class AuthNotifier extends StateNotifier<AuthState> {
     await _loadAndCheckProfile(user.uid);
   }
 
+  Future<bool> _completeConsumerEnrollment(String uid) async {
+    final prefs = await SharedPreferences.getInstance();
+    final user = _auth.currentUser;
+    if (user?.uid != uid || user?.email == null) return false;
+    var generatorId = prefs.getString(pendingConsumerGeneratorIdKey(uid));
+    if (generatorId == null) {
+      // Preserve pending registrations started by the previous APK.
+      final name = prefs.getString(pendingConsumerGeneratorKey(uid))?.trim();
+      if (name == null || name.isEmpty) return false;
+      final directory = await _db.collection('generatorDirectory')
+          .where('status', isEqualTo: 'approved')
+          .where('subscriptionStatus', isEqualTo: 'active')
+          .get(const GetOptions(source: Source.server));
+      final matches = directory.docs.where((entry) {
+        final g = GeneratorAccount.fromMap(entry.id, entry.data());
+        return g.available && g.name.trim().toLowerCase() == name.toLowerCase();
+      }).toList();
+      if (matches.length != 1) return false;
+      generatorId = matches.single.id;
+    }
+    if (_auth.currentUser?.uid != uid) return false;
+    await TenantStore(_db, () => _auth.currentUser?.uid).enrollConsumer(
+        uid: uid, phone: '', name: 'مشترك', generatorId: generatorId,
+        email: user!.email!);
+    await prefs.remove(pendingConsumerGeneratorIdKey(uid));
+    await prefs.remove(pendingConsumerGeneratorKey(uid));
+    return true;
+  }
+
+  Future<String?> _readPendingReaderInvite(String uid) async {
+    try {
+      return (await SharedPreferences.getInstance())
+          .getString(pendingReaderInviteKey(uid));
+    } catch (_) {
+      // An unavailable optional preference must not strand ordinary accounts.
+      return null;
+    }
+  }
+
+  Future<void> _claimReader(String uid, String code) async {
+    final user = _auth.currentUser;
+    if (user?.uid != uid ||
+        !credentials.verified ||
+        !validMeterInviteCode(code)) {
+      throw const CredentialFailure('تحقق من البريد ورمز الدعوة أولاً');
+    }
+    final suffix = uid.length > 4 ? uid.substring(uid.length - 4) : uid;
+    await MeteringRepository(
+      TenantStore(_db, () => _auth.currentUser?.uid),
+    ).join(
+        uid: uid,
+        email: user!.email!,
+        code: code,
+        name: 'عامل قراءة ($suffix)');
+    try {
+      await (await SharedPreferences.getInstance())
+          .remove(pendingReaderInviteKey(uid));
+    } catch (_) {
+      // The transactional profile and consumed invite are authoritative.
+    }
+  }
+
+  Future<void> retryReaderEnrollment(String code) async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null || !state.pendingReaderEnrollment) {
+      throw const CredentialFailure('لا يوجد تسجيل عامل قراءة قيد الإكمال');
+    }
+    await _claimReader(uid, code);
+    await _loadAndCheckProfile(uid);
+  }
+
   Future<void> updateProfile(
       {String? name, String? address, String? phone, String? idNumber}) async {
     final uid = state.user?.uid;
-    if (uid == null) return;
+    if (uid == null) throw const CredentialFailure('سجّل الدخول لحفظ البيانات');
     final data = <String, dynamic>{};
     if (name != null) data['name'] = name;
     if (address != null) data['address'] = address;
-    final issue=contactError(phone??state.profile?.phone??'',idNumber??state.profile?.idNumber??'');
-    if(issue!=null)throw CredentialFailure(issue);
+    final issue = contactError(phone ?? state.profile?.phone ?? '',
+        idNumber ?? state.profile?.idNumber ?? '');
+    if (issue != null) throw CredentialFailure(issue);
     if (phone != null) data['phone'] = normalizeMobile(phone);
-    if(idNumber!=null)data['idNumber']=normalizeDigits(idNumber).trim();
+    if (idNumber != null) data['idNumber'] = normalizeDigits(idNumber).trim();
     if (data.isNotEmpty) {
-      await _db.collection('users').doc(uid).update(data);
+      final userRef = _db.collection('users').doc(uid);
+      if (state.profile?.role == UserRole.meterReader &&
+          name != null &&
+          name != state.profile?.name) {
+        // Keep the label the owner selects in bulk assignments in sync.
+        final batch = _db.batch()
+          ..update(userRef, data)
+          ..update(_db.collection('meterStaff').doc(uid), {'name': name});
+        await batch.commit();
+      } else {
+        await userRef.update(data);
+      }
     }
   }
 

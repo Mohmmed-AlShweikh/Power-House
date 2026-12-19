@@ -5,9 +5,9 @@ import '../../theme/portal_tokens.dart';
 import 'portal_components.dart';
 
 String scheduleHourLabel(int hour) {
-  if (hour == GeneratorSchedule.endHour) return '12:00 منتصف الليل';
+  if (hour == 0 || hour == 24) return '12:00 منتصف الليل';
   final clockHour = hour % 12 == 0 ? 12 : hour % 12;
-  return '$clockHour:00 ${hour < 12 ? 'ص' : 'م'}';
+  return '$clockHour:00 ${hour % 24 < 12 ? 'ص' : 'م'}';
 }
 
 class GeneratorSchedulePanel extends StatelessWidget {
@@ -34,7 +34,10 @@ class GeneratorSchedulePanel extends StatelessWidget {
             ],
           ),
           const SizedBox(height: PortalTokens.sm),
-          Text('يوميًا من 9 صباحًا حتى منتصف الليل', style: text.bodySmall),
+          Text(
+            'الفترات اليومية من 8 صباحًا حتى 1 صباحًا',
+            style: text.bodySmall,
+          ),
           const SizedBox(height: PortalTokens.sm),
           if (periods == null)
             const Text('جدول التشغيل غير محدد بعد')
@@ -43,24 +46,26 @@ class GeneratorSchedulePanel extends StatelessWidget {
               const Divider(height: PortalTokens.line),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: PortalTokens.sm),
-                child: Row(children: [
-                  Expanded(
-                    child: Text(
-                      '${scheduleHourLabel(period.start)} – ${scheduleHourLabel(period.end)}',
-                      style: text.bodyMedium,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${scheduleHourLabel(period.start)} – ${scheduleHourLabel(period.end)}',
+                        style: text.bodyMedium,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: PortalTokens.sm),
-                  PortalStatusChip(
-                    label: period.operating ? 'تشغيل' : 'توقف',
-                    tone: period.operating
-                        ? PortalTone.working
-                        : PortalTone.stopped,
-                    icon: period.operating
-                        ? Icons.electric_bolt_outlined
-                        : Icons.pause_outlined,
-                  ),
-                ]),
+                    const SizedBox(width: PortalTokens.sm),
+                    PortalStatusChip(
+                      label: period.operating ? 'تشغيل' : 'توقف',
+                      tone: period.operating
+                          ? PortalTone.working
+                          : PortalTone.stopped,
+                      icon: period.operating
+                          ? Icons.electric_bolt_outlined
+                          : Icons.pause_outlined,
+                    ),
+                  ],
+                ),
               ),
             ],
         ],

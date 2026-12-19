@@ -1,6 +1,8 @@
 import '../models/generator_schedule.dart';
 import '../features/billing_settings/models.dart';
 import '../features/billing_settings/providers.dart';
+import '../features/rounds/models.dart';
+import '../features/rounds/providers.dart';
 import '../services/firestore_reads.dart';
 
 import 'package:flutter/material.dart';
@@ -216,7 +218,7 @@ final subscribersMapProvider = StreamProvider<Map<String, String>>((ref) {
 });
 
 // Current month in Arabic
-String currentMonthArabic() {
+String currentMonthArabic([DateTime? date]) {
   const months = [
     'يناير',
     'فبراير',
@@ -231,47 +233,78 @@ String currentMonthArabic() {
     'نوفمبر',
     'ديسمبر',
   ];
-  return months[DateTime.now().month - 1];
+  return months[(date ?? DateTime.now()).month - 1];
 }
 
 // Monthly bill stats for current month
 class MonthlyBillStats {
   final int unpaidCount;
-  final int unpaidAmount;
+  final int unpaidAgorot;
   final int paidCount;
-  final int paidAmount;
+  final int paidAgorot;
   const MonthlyBillStats({
     this.unpaidCount = 0,
-    this.unpaidAmount = 0,
+    int unpaidAmount = 0,
+    int? unpaidAgorot,
     this.paidCount = 0,
-    this.paidAmount = 0,
-  });
+    int paidAmount = 0,
+    int? paidAgorot,
+  }) : unpaidAgorot = unpaidAgorot ?? unpaidAmount * 100,
+       paidAgorot = paidAgorot ?? paidAmount * 100;
+
+  String get unpaidDisplay => _displayMoney(unpaidAgorot);
+  String get paidDisplay => _displayMoney(paidAgorot);
+
+  static String _displayMoney(int agorot) =>
+      agorot % 100 == 0 ? '${agorot ~/ 100}' : formatFixed(agorot, 2);
+}
+
+MonthlyBillStats tallyMonthlyBills(
+  Iterable<Bill> manualBills,
+  Iterable<CycleBill> cycleBills,
+  DateTime month,
+) {
+  final published = distinctCycleBills(cycleBills.where((b) => b.published));
+  var unpaidCount = 0, paidCount = 0, outstanding = 0, collected = 0;
+  void addInvoice(int amount, int paid) {
+    outstanding += amount - paid;
+    collected += paid;
+    if (amount == paid) {
+      paidCount++;
+    } else {
+      unpaidCount++;
+    }
+  }
+
+  for (final bill in manualBillsWithoutCycleDuplicates(
+    manualBills,
+    published,
+  )) {
+    if (bill.month == currentMonthArabic(month) && bill.year == month.year) {
+      final amount = bill.amount * 100;
+      addInvoice(amount, bill.status == BillStatus.paid ? amount : 0);
+    }
+  }
+  for (final bill in published) {
+    if (bill.date.month == month.month && bill.date.year == month.year) {
+      addInvoice(bill.amount, bill.paid);
+    }
+  }
+  return MonthlyBillStats(
+    unpaidCount: unpaidCount,
+    unpaidAgorot: outstanding,
+    paidCount: paidCount,
+    paidAgorot: collected,
+  );
 }
 
 final monthlyBillStatsProvider = Provider<MonthlyBillStats>((ref) {
-  final billsAsync = ref.watch(allBillsProvider);
-  return billsAsync.when(
-    data: (bills) {
-      final month = currentMonthArabic();
-      final year = DateTime.now().year;
-      final monthBills =
-          bills.where((b) => b.month == month && b.year == year).toList();
-      final unpaid = monthBills
-          .where((b) =>
-              b.status == BillStatus.pending ||
-              b.status == BillStatus.pendingReview)
-          .toList();
-      final paid =
-          monthBills.where((b) => b.status == BillStatus.paid).toList();
-      return MonthlyBillStats(
-        unpaidCount: unpaid.length,
-        unpaidAmount: unpaid.fold(0, (s, b) => s + b.amount),
-        paidCount: paid.length,
-        paidAmount: paid.fold(0, (s, b) => s + b.amount),
-      );
-    },
-    loading: () => const MonthlyBillStats(),
-    error: (_, __) => const MonthlyBillStats(),
+  final manualBills = ref.watch(allBillsProvider);
+  final cycleBills = ref.watch(publishedCycleBillsProvider);
+  return tallyMonthlyBills(
+    manualBills.valueOrNull ?? const <Bill>[],
+    cycleBills.valueOrNull ?? const <CycleBill>[],
+    DateTime.now(),
   );
 });
 

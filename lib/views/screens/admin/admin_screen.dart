@@ -1,6 +1,8 @@
 import '../../widgets/generator_schedule_panel.dart';
 import 'generator_settings_sheet.dart';
 import '../../../features/rounds/providers.dart';
+import '../../../features/rounds/models.dart';
+import '../../../features/rounds/screens.dart';
 import 'package:generator_portal/views/widgets/portal_numeric_field.dart';
 import '../../widgets/profile_edit_sheet.dart';
 import '../../widgets/notification_bell.dart';
@@ -15,7 +17,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../models/user_model.dart';
-import '../../../models/alert_model.dart';
 import '../../../models/bill_model.dart';
 import '../../../models/complaint_model.dart';
 import '../../../providers/auth_provider.dart';
@@ -27,11 +28,10 @@ import '../../../services/notification_service.dart';
 import '../../../theme/portal_tokens.dart';
 import '../../widgets/portal_components.dart';
 import '../../widgets/portal_keyboard.dart';
-import '../../widgets/portal_reason_dialog.dart';
-import '../../widgets/portal_number.dart';
 import '../../../theme/portal_theme.dart';
 import '../../widgets/portal_navigation.dart';
-import 'subscriber_details_screen.dart';
+import '../../../features/rounds/owner_subscribers.dart';
+import 'subscriber_details_screen.dart' show ReceiptReviewDialog;
 
 class AdminScreen extends ConsumerStatefulWidget {
   const AdminScreen({super.key});
@@ -91,6 +91,15 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
         final createdAt = DateTime.fromMillisecondsSinceEpoch(
             (data['createdAt'] as int?) ?? 0);
         if (createdAt.isBefore(_startTime)) continue;
+        if (data['type'] == 'paymentSubmitted') {
+          if (mounted && ref.read(authProvider).profile?.uid == uid &&
+              data['read'] != true) {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+              const SnackBar(content: Text('دفعة جديدة بانتظار المراجعة')),
+            );
+          }
+          continue;
+        }
         LocalNotificationService().show(
           (data['title'] as String?) ?? 'تنبيه',
           (data['body'] as String?) ?? '',
@@ -107,7 +116,7 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
 
   void _jumpToBillsTab(String billId) {
     ref.read(highlightedBillProvider.notifier).state = billId;
-    _selectTab(3);
+    _selectTab(2);
   }
 
   Future<void> _showMore(BuildContext context) async {
@@ -137,19 +146,11 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
                                 icon: const Icon(Icons.close))
                           ]),
                           ListTile(
-                              leading:
-                                  const Icon(Icons.pending_actions_outlined),
-                              title: const Text('الطلبات'),
-                              onTap: () {
-                                Navigator.pop(sheetContext);
-                                _selectTab(1);
-                              }),
-                          ListTile(
                               leading: const Icon(Icons.person_outline),
                               title: const Text('ملفي'),
                               onTap: () {
                                 Navigator.pop(sheetContext);
-                                _selectTab(5);
+                                _selectTab(4);
                               }),
                           ListTile(
                               leading: const Icon(Icons.tune_outlined),
@@ -191,16 +192,15 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
         data: buildPortalTheme(theme.brightness),
         child: Builder(builder: (context) {
           final profile = ref.watch(authProvider).profile;
-          final showRoundAlerts = readyRound != null ||
+          final showAlerts = readyRound != null ||
               (ref.watch(alertsProvider(profile?.uid ?? '')).valueOrNull
-                  ?.any((alert) => alert.type == AlertType.roundReadingsComplete) ?? false);
+                  ?.isNotEmpty ?? false);
           return Scaffold(
               body: Stack(children: [
             Column(children: [
               PortalIdentityBar(
                   title: [
                     'نظرة عامة',
-                    'الطلبات',
                     'المشتركون',
                     'الفواتير',
                     'الشكاوى',
@@ -209,7 +209,7 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
                   subtitle: profile != null && profile.name.isNotEmpty
                       ? profile.name
                       : 'مولد حي البيرة',
-                  actions: [if (showRoundAlerts) const NotificationBell()]),
+                  actions: [if (showAlerts) const NotificationBell()]),
               if (readyRound != null)
                 ListTile(
                   leading: const Icon(Icons.fact_check_outlined),
@@ -226,18 +226,15 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
                       children: [
                         const _DashboardTab(),
                         _visited.contains(1)
-                            ? const _PendingUsersTab()
+                            ? OwnerSubscribersTab(onJumpToBill: _jumpToBillsTab)
                             : const SizedBox.shrink(),
                         _visited.contains(2)
-                            ? _SubscribersTab(onJumpToBill: _jumpToBillsTab)
-                            : const SizedBox.shrink(),
-                        _visited.contains(3)
                             ? const _BillsTab()
                             : const SizedBox.shrink(),
-                        _visited.contains(4)
+                        _visited.contains(3)
                             ? const _ComplaintsTab()
                             : const SizedBox.shrink(),
-                        _visited.contains(5)
+                        _visited.contains(4)
                             ? const _AdminProfileTab()
                             : const SizedBox.shrink(),
                       ]
@@ -255,20 +252,12 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
                 bottom: MediaQuery.paddingOf(context).bottom,
                 child: PortalFloatingNavigation(
                     items: adminNavItems,
-                    selected: _moreVisible
-                        ? 4
-                        : switch (_index) {
-                            0 => 0,
-                            2 => 1,
-                            3 => 2,
-                            4 => 3,
-                            _ => 4,
-                          },
+                    selected: _moreVisible ? 4 : _index,
                     onSelected: (i) {
                       if (i == 4) {
                         _showMore(context);
                       } else {
-                        _selectTab([0, 2, 3, 4][i]);
+                        _selectTab(i);
                       }
                     })),
           ]));
@@ -322,13 +311,13 @@ class _DashboardTab extends ConsumerWidget {
         PortalMetricPair(
             first: PortalMetric(
                 label: 'الفواتير المستحقة',
-                value: '₪${stats.unpaidAmount}',
+                value: '₪${stats.unpaidDisplay}',
                 footnote: '${stats.unpaidCount} فاتورة',
                 icon: Icons.pending_actions_outlined),
             second: PortalMetric(
                 label: 'الفواتير المدفوعة',
-                value: '₪${stats.paidAmount}',
-                footnote: '${stats.paidCount} فاتورة',
+                value: '₪${stats.paidDisplay}',
+                footnote: '${stats.paidCount} مكتملة الدفع',
                 icon: Icons.check_circle_outline)),
         const PortalSection('المشتركون والتشغيل'),
         PortalPanel(
@@ -396,268 +385,6 @@ class _RecentActivity extends ConsumerWidget {
 
 // ── Monthly Bill Stats Card ───────────────────────────────────────────────────
 
-// ── Subscribers Tab ─────────────────────────────────────────────────────────────────
-
-class _SubscribersTab extends ConsumerStatefulWidget {
-  final void Function(String billId) onJumpToBill;
-  const _SubscribersTab({required this.onJumpToBill});
-  @override
-  ConsumerState<_SubscribersTab> createState() => _SubscribersTabState();
-}
-
-class _SubscribersTabState extends ConsumerState<_SubscribersTab> {
-  String _search = '';
-
-  @override
-  Widget build(BuildContext context) {
-    final subsAsync = ref.watch(subscribersProvider);
-    final theme = Theme.of(context);
-
-    return subsAsync.when(
-      data: (subs) {
-        final filtered = _search.isEmpty
-            ? subs
-            : subs
-                .where((s) =>
-                    s.name.toLowerCase().contains(_search.toLowerCase()) ||
-                    s.phone.replaceAll(' ', '').contains(_search))
-                .toList();
-
-        return Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: theme.cardTheme.color,
-                        borderRadius:
-                            BorderRadius.circular(PortalTokens.radius),
-                        border: Border.all(
-                            color:
-                                Theme.of(context).colorScheme.outlineVariant),
-                      ),
-                      child: TextField(
-                        onChanged: (v) => setState(() => _search = v.trim()),
-                        decoration: InputDecoration(
-                          hintText: 'بحث بالاسم أو رقم الجوال...',
-                          hintStyle: Theme.of(context)
-                              .textTheme
-                              .bodyMedium
-                              ?.copyWith(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant),
-                          prefixIcon: Icon(Icons.search,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                              size: 20),
-                          border: InputBorder.none,
-                          contentPadding: const EdgeInsets.symmetric(
-                              vertical: 12, horizontal: 12),
-                          prefixIconConstraints:
-                              const BoxConstraints(minWidth: 44, minHeight: 44),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: filtered.isEmpty
-                  ? PortalEmptyState(
-                      _search.isEmpty
-                          ? 'لا يوجد مشتركون'
-                          : 'لا توجد نتائج للبحث',
-                      icon: Icons.people_outline)
-                  : ListView.builder(
-                      padding: EdgeInsetsDirectional.fromSTEB(
-                          PortalTokens.gutter,
-                          PortalTokens.lg,
-                          PortalTokens.gutter,
-                          PortalTokens.navClearance +
-                              MediaQuery.paddingOf(context).bottom),
-                      itemCount: filtered.length,
-                      itemBuilder: (context, i) => Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: _SubscriberCard(
-                          sub: filtered[i],
-                          onJumpToBill: widget.onJumpToBill,
-                          onToggle: (v) async {
-                            final reason = v
-                                ? ''
-                                : await requestRejectionReason(context,
-                                    title: 'سبب إيقاف المشترك',
-                                    actionLabel: 'تأكيد الإيقاف');
-                            if (reason == null) return;
-                            await FirebaseService().updateSubscriber(
-                              filtered[i].uid,
-                              status: v ? 'active' : 'inactive',
-                              reason: reason,
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-            ),
-          ],
-        );
-      },
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (_, __) => const PortalErrorState('تعذّر تحميل المشتركين'),
-    );
-  }
-
-  void _showAddSheet(BuildContext context) {
-    showPortalFormSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (context) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: Padding(
-          padding: const EdgeInsets.only(
-            left: 24,
-            right: 24,
-            top: 24,
-            bottom: 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('إضافة مشترك جديد',
-                  style: Theme.of(context).textTheme.headlineMedium),
-              const SizedBox(height: 20),
-              const _SheetField(
-                  hint: 'الاسم الكامل', icon: Icons.person_outline),
-              const SizedBox(height: 12),
-              const _SheetField(
-                  hint: 'رقم الهاتف (05xxxxxxxx)', icon: Icons.phone),
-              const SizedBox(height: 12),
-              const _SheetField(
-                  hint: 'المنطقة / العنوان', icon: Icons.location_on_outlined),
-              const SizedBox(height: 12),
-              const _SheetField(
-                  hint: 'الأمبير (الحد الأقصى)', icon: Icons.electric_bolt),
-              const SizedBox(height: 20),
-              ElevatedButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('إضافة المشترك'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SubscriberCard extends StatelessWidget {
-  final UserProfile sub;
-  final ValueChanged<bool> onToggle;
-  final void Function(String billId) onJumpToBill;
-  const _SubscriberCard(
-      {required this.sub, required this.onToggle, required this.onJumpToBill});
-
-  Future<void> _editAmpere(BuildContext context) async {
-    final ctrl = TextEditingController(
-        text: sub.ampereLimit > 0 ? '${sub.ampereLimit}' : '');
-    final result = await showPortalFormDialog<int>(
-      context: context,
-      builder: (context) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          scrollable: true,
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(PortalTokens.radiusPanel)),
-          title: Text('حد الأمبير — ${sub.name}'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'أدخل الحد الأقصى للأمبير المسموح به لهذا المشترك',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant),
-              ),
-              const SizedBox(height: 16),
-              PortalNumericField(
-                controller: ctrl,
-                keyboardType: TextInputType.number,
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: 'الأمبير',
-                  hintText: 'مثال: 10',
-                  suffixText: 'A',
-                  border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(PortalTokens.radius)),
-                  prefixIcon: const Icon(Icons.electric_bolt, size: 20),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('إلغاء')),
-            ElevatedButton(
-              onPressed: () {
-                final v = int.tryParse(ctrl.text.trim());
-                if (v != null && v > 0) Navigator.pop(context, v);
-              },
-              child: const Text('حفظ'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (result != null) {
-      await FirebaseService().updateSubscriber(sub.uid, ampereLimit: result);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isActive = sub.subscriptionStatus == SubscriptionStatus.active;
-    return InkWell(
-        onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(
-                builder: (_) => SubscriberDetailsScreen(
-                    sub: sub, onJumpToBill: onJumpToBill))),
-        child: PortalPanel(
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-              PortalRecordRow(
-                  title: sub.name.isNotEmpty ? sub.name : 'بدون اسم',
-                  subtitle: sub.address,
-                  icon: Icons.person_outline,
-                  statusLabel: isActive ? 'نشط' : 'موقوف',
-                  statusTone:
-                      isActive ? PortalTone.success : PortalTone.stopped),
-              PortalLabelValue(label: 'رقم الهاتف', value: sub.phone),
-              const SizedBox(height: PortalTokens.sm),
-              Row(children: [
-                Expanded(
-                    child: OutlinedButton.icon(
-                        onPressed: () => _editAmpere(context),
-                        icon: const Icon(Icons.edit_outlined),
-                        label: PortalNumber(sub.ampereLimit > 0
-                            ? '${sub.ampereLimit} A'
-                            : 'اضغط لتحديد الأمبير'))),
-                const SizedBox(width: PortalTokens.md),
-                Switch(value: isActive, onChanged: onToggle),
-              ]),
-            ])));
-  }
-}
-
 class _SheetField extends StatelessWidget {
   final bool readOnly;
   final String hint;
@@ -715,7 +442,6 @@ class _BillsTab extends ConsumerStatefulWidget {
 
 class _BillsTabState extends ConsumerState<_BillsTab> {
   String _filter = 'all';
-  String? _highlightedBillId;
   final _scrollController = ScrollController();
 
   @override
@@ -728,13 +454,24 @@ class _BillsTabState extends ConsumerState<_BillsTab> {
   Widget build(BuildContext context) {
     try {
       final billsAsync = ref.watch(allBillsProvider);
+      final AsyncValue<List<CycleBill>> cycles =
+          ref.watch(authProvider.select((a) => a.user != null))
+            ? ref.watch(publishedCycleBillsProvider) : const AsyncData([]);
+      final roundBills = cycles.valueOrNull ?? <CycleBill>[];
+      final highlightedBillId = ref.watch(highlightedBillProvider);
       final subsMap = ref.watch(subscribersMapProvider).value ?? {};
 
       return billsAsync.when(
         data: (bills) {
-          List<Bill> filtered = _filter == 'all'
-              ? List<Bill>.from(bills)
-              : bills.where((b) => b.status.name == _filter).toList();
+          final manual = manualBillsWithoutCycleDuplicates(bills, roundBills);
+          final filtered = manual.where((b) => _filter == 'all' || b.status.name == _filter);
+          final filteredRounds = roundBills.where((b) {
+            final review = (b.data['pendingPaymentId'] as String? ?? '').isNotEmpty;
+            return _filter == 'all' ||
+                (_filter == 'paid' && b.outstanding == 0) ||
+                (_filter == 'pendingReview' && review) ||
+                (_filter == 'pending' && b.outstanding > 0 && !review);
+          });
 
           return ListView(
             controller: _scrollController,
@@ -751,7 +488,10 @@ class _BillsTabState extends ConsumerState<_BillsTab> {
                   selected: _filter,
                   onSelect: (v) => setState(() => _filter = v)),
               const SizedBox(height: 12),
-              if (filtered.isEmpty)
+              if (cycles.hasError)
+                TextButton(onPressed: () => ref.invalidate(cycleBillsProvider),
+                    child: const Text('تعذّر تحميل فواتير الجولات، أعد المحاولة')),
+              if (filtered.isEmpty && filteredRounds.isEmpty)
                 Center(
                   child: Padding(
                     padding: const EdgeInsets.all(32),
@@ -763,15 +503,14 @@ class _BillsTabState extends ConsumerState<_BillsTab> {
                   ),
                 )
               else
-                ...filtered.asMap().entries.map((entry) {
-                  final b = entry.value;
+                ...filtered.map((b) {
                   try {
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: _AdminBillCard(
                         bill: b,
                         subscriberName: subsMap[b.userId] ?? '',
-                        isHighlighted: false,
+                        isHighlighted: b.id == highlightedBillId,
                       ),
                     );
                   } catch (e) {
@@ -787,6 +526,11 @@ class _BillsTabState extends ConsumerState<_BillsTab> {
                     );
                   }
                 }),
+              for (final bill in filteredRounds)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: PortalTokens.md),
+                  child: OwnerCycleInvoiceTile(bill: bill),
+                ),
             ],
           );
         },
@@ -823,15 +567,10 @@ class _BillsTabState extends ConsumerState<_BillsTab> {
                               ?.copyWith(
                                   color: PortalTone.danger.colors(context).$1)),
                       const SizedBox(height: 4),
-                      Text(err.toString(),
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodySmall
-                              ?.copyWith(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant)),
+                      TextButton(
+                        onPressed: () => ref.invalidate(allBillsProvider),
+                        child: const Text('إعادة المحاولة'),
+                      ),
                     ],
                   ),
                 ),
@@ -840,7 +579,7 @@ class _BillsTabState extends ConsumerState<_BillsTab> {
           );
         },
       );
-    } catch (e, st) {
+    } catch (_) {
       return Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
@@ -850,21 +589,9 @@ class _BillsTabState extends ConsumerState<_BillsTab> {
               Icon(Icons.error_outline,
                   color: PortalTone.danger.colors(context).$1, size: 48),
               const SizedBox(height: 16),
-              Text('خطأ: $e',
-                  textAlign: TextAlign.center,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodyMedium
-                      ?.copyWith(color: PortalTone.danger.colors(context).$1)),
-              const SizedBox(height: 8),
-              Text(st.toString(),
-                  textAlign: TextAlign.center,
-                  maxLines: 6,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
+              const Text('تعذّر تحميل الفواتير'),
+              TextButton(onPressed: () => ref.invalidate(allBillsProvider),
+                  child: const Text('إعادة المحاولة')),
             ],
           ),
         ),
@@ -1846,203 +1573,3 @@ class _AdminProfileTab extends ConsumerWidget {
   }
 
 }
-
-// ── Pending Users Tab ────────────────────────────────────────────────────────
-
-class _PendingUsersTab extends ConsumerWidget {
-  const _PendingUsersTab();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final pendingAsync = ref.watch(consumerRequestsProvider);
-
-    return pendingAsync.when(
-      data: (users) => users.isEmpty
-          ? Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                        color: PortalTone.success.colors(context).$2,
-                        shape: BoxShape.circle),
-                    child: Icon(Icons.check_circle,
-                        size: 48, color: PortalTone.success.colors(context).$1),
-                  ),
-                  const SizedBox(height: 16),
-                  Text('لا توجد طلبات للمراجعة',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 8),
-                  Text('جميع الطلبات تمت معالجتها',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color:
-                              Theme.of(context).colorScheme.onSurfaceVariant)),
-                ],
-              ),
-            )
-          : ListView.builder(
-              padding: EdgeInsetsDirectional.fromSTEB(
-                  PortalTokens.gutter,
-                  PortalTokens.lg,
-                  PortalTokens.gutter,
-                  PortalTokens.navClearance +
-                      MediaQuery.paddingOf(context).bottom),
-              itemCount: users.length,
-              itemBuilder: (context, i) => Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: _PendingUserCard(user: users[i]),
-              ),
-            ),
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (err, _) => Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.error_outline,
-                  size: 48, color: PortalTone.warning.colors(context).$1),
-              const SizedBox(height: 16),
-              Text('تعذّر تحميل الطلبات المعلقة',
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodyMedium
-                      ?.copyWith(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 8),
-              Text(err.toString(),
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PendingUserCard extends ConsumerStatefulWidget {
-  final UserProfile user;
-  const _PendingUserCard({required this.user});
-
-  @override
-  ConsumerState<_PendingUserCard> createState() => _PendingUserCardState();
-}
-
-class _PendingUserCardState extends ConsumerState<_PendingUserCard> {
-  bool _loading = false;
-
-  Future<void> _act(bool approve) async {
-    final reason = approve
-        ? ''
-        : await requestRejectionReason(context, title: 'سبب رفض طلب الاشتراك');
-    if (reason == null || !mounted) return;
-    setState(() => _loading = true);
-    try {
-      if (approve) {
-        await FirebaseService().approveUser(widget.user.uid);
-        NotificationService().notifyUserApproved(widget.user.uid);
-      } else {
-        await FirebaseService().rejectUser(widget.user.uid, reason: reason);
-        NotificationService().notifyUserRejected(widget.user.uid);
-      }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(approve ? 'تمت الموافقة ✓' : 'تم رفض الطلب',
-                textAlign: TextAlign.right),
-            backgroundColor: approve
-                ? PortalTone.success.colors(context).$1
-                : PortalTone.danger.colors(context).$1));
-      }
-    } catch (e) {
-      if (mounted) {
-        final msg = e.toString().contains('permission')
-            ? 'لا تملك صلاحية تنفيذ هذا الإجراء.'
-            : 'حدث خطأ: ${e.toString()}';
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(msg, textAlign: TextAlign.right),
-            backgroundColor: PortalTone.danger.colors(context).$1));
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final u = widget.user;
-    return PortalPanel(
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      PortalRecordRow(
-          title: u.name.isNotEmpty ? u.name : 'بدون اسم',
-          subtitle: 'بانتظار',
-          icon: Icons.person_outline,
-          statusLabel:
-              u.approvalStatus == ApprovalStatus.rejected ? 'مرفوض' : 'بانتظار',
-          statusTone: u.approvalStatus == ApprovalStatus.rejected
-              ? PortalTone.danger
-              : PortalTone.warning),
-      if (u.rejectionReason.isNotEmpty) Text(u.rejectionReason),
-      PortalLabelValue(
-          label: 'رقم الهوية', value: u.idNumber.isNotEmpty ? u.idNumber : '—'),
-      if (u.address.isNotEmpty)
-        PortalDataRow(
-            label: 'العنوان',
-            value: u.address,
-            icon: Icons.location_on_outlined),
-      const SizedBox(height: PortalTokens.lg),
-      _loading
-          ? const Center(
-              child: SizedBox(
-                  height: 24,
-                  width: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2.5)))
-          : Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _act(false),
-                    icon: const Icon(Icons.close, size: 16),
-                    label: Text('رفض',
-                        style: Theme.of(context).textTheme.bodySmall),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: PortalTone.danger.colors(context).$1,
-                      side: BorderSide(
-                          color: PortalTone.danger.colors(context).$1),
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      shape: RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.circular(PortalTokens.radius)),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: () => _act(true),
-                    icon: const Icon(Icons.check, size: 16),
-                    label: const Text('موافقة'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Theme.of(context).colorScheme.primary,
-                      foregroundColor: Theme.of(context).colorScheme.onPrimary,
-                      minimumSize:
-                          const Size(PortalTokens.target, PortalTokens.target),
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      shape: RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.circular(PortalTokens.radius)),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-    ]));
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────

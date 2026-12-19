@@ -42,9 +42,10 @@ service cloud.firestore {
     function validEpoch(value) { return value is int && value >= 0 && value <= 8640000000000000; }
     function validUser(data) {
       return data.keys().hasOnly(['name', 'phone', 'address', 'role', 'status',
-        'subscriptionStatus', 'generatorId', 'ampereLimit', 'createdAt', 'idNumber', 'credentialVersion', 'email']) &&
+        'subscriptionStatus', 'generatorId', 'ampereLimit', 'createdAt', 'idNumber', 'credentialVersion', 'email', 'requiresBillingActivation']) &&
         data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
-        data.phone.matches('^05[69][0-9]{7}$') && validEpoch(data.createdAt) && data.ampereLimit is int && data.ampereLimit == 0 && validContact(data) &&
+        (data.phone.matches('^05[69][0-9]{7}$') || (data.role == 'user' && data.get('requiresBillingActivation',false) == true && data.phone == '')) &&
+        data.get('requiresBillingActivation',false) is bool && (data.role == 'user' || !data.get('requiresBillingActivation',false)) && validEpoch(data.createdAt) && data.ampereLimit is int && data.ampereLimit == 0 && validContact(data) &&
         data.status in ['pending', 'approved'] && data.generatorId is string && data.generatorId.size() > 0;
     }
     function validContact(data) {
@@ -91,15 +92,153 @@ service cloud.firestore {
     }
 
     function cycleOwner(data) { return owner() && same(data); }
-    function cycleOwn(data) { return approved() && consumer(me()) && same(data) && data.userId == request.auth.uid; }
+    function billingLinkPath(uid) {
+      return /databases/$(database)/documents/billingLinks/$(uid);
+    }
+    function activationPath(key) {
+      return /databases/$(database)/documents/subscriptionActivation/$(key);
+    }
+    function billingSubscriberPath(id) {
+      return /databases/$(database)/documents/billingSubscribers/$(id);
+    }
+    function ownsActivatedSubscriber(data) {
+      let link = get(billingLinkPath(request.auth.uid)).data;
+      let subscriber = get(billingSubscriberPath(link.subscriberId)).data;
+      return link.get('activationKey','') != '' && link.generatorId == gid(me()) &&
+        subscriber.generatorId == gid(me()) && subscriber.userId == request.auth.uid && subscriber.active == true &&
+        subscriber.get('activationKey','') == link.activationKey && data.subscriberId == link.subscriberId;
+    }
+    function cycleOwn(data) {
+      return approved() && consumer(me()) && same(data) &&
+        (data.userId == request.auth.uid || ownsActivatedSubscriber(data));
+    }
+    function activationKeyShape(key) {
+      return key is string && key.matches('^[0-9a-f]{64}$');
+    }
+    function canUseActivation(ticket) {
+      let email = ticket.get('authorizedEmail', '');
+      return email != '' ? request.auth.token.email.lower() == email :
+        !get(billingSubscriberPath(ticket.subscriberId)).data.number.matches('^[0-9٠-٩۰-۹]{1,19}$');
+    }
+    function validActivationEmail(data) {
+      return data.authorizedEmail is string && data.authorizedEmail.size() <= 254 &&
+        data.authorizedEmail.matches('^[^@ ]+@[^@ ]+[.][^@ ]+$') &&
+        data.authorizedEmail == data.authorizedEmail.lower();
+    }
+    function activationBeforeAndAfter(key, sid, uid) {
+      let previous = get(activationPath(key)).data;
+      let next = getAfter(activationPath(key)).data;
+      return activationKeyShape(key) && previous.generatorId == gid(me()) &&
+         previous.subscriberId == sid && previous.claimedBy == '' &&
+         canUseActivation(previous) && next.claimedBy == uid && next.subscriberId == sid && next.generatorId == gid(me());
+    }
+    function claimMatchesSubscriber(id, key, uid) {
+      let previous = get(billingSubscriberPath(id)).data;
+      let next = getAfter(billingSubscriberPath(id)).data;
+      return previous.generatorId == gid(me()) && previous.active == true &&
+        previous.get('activationKey','') == key && previous.userId == '' &&
+        next.userId == uid && next.get('activationKey','') == key;
+    }
+    // Old Excel rows already have a deterministic document ID, even when
+    // they have no activation ticket. Verify the stored number server-side
+    // and permit exactly one atomic claim within the consumer's own tenant.
+    function directNumericRow(data, sid, key) {
+      return activationKeyShape(key) && data.generatorId == gid(me()) &&
+        data.generatorId.matches('^[A-Za-z0-9_-]+$') &&
+        sid == 'import_' + key && data.number.matches('^[0-9]{1,80}$') &&
+        hashing.sha256('["' + data.generatorId + '","' + data.number + '"]').toHexString().lower() == key &&
+        data.active == true && data.userId == '' && data.get('activationKey','') in ['', key];
+    }
+    function directNumericClaim(sid, key) {
+      let before = get(billingSubscriberPath(sid)).data;
+      let after = getAfter(billingSubscriberPath(sid)).data;
+      let ticket = getAfter(activationPath(key)).data;
+      let link = getAfter(billingLinkPath(request.auth.uid)).data;
+      return approved() && consumer(me()) && !exists(billingLinkPath(request.auth.uid)) &&
+        directNumericRow(before, sid, key) && after.userId == request.auth.uid &&
+        after.get('activationKey','') == key &&
+        ticket.generatorId == gid(me()) && ticket.subscriberId == sid &&
+        ticket.claimedBy == request.auth.uid && link.generatorId == gid(me()) &&
+        link.subscriberId == sid && link.activationKey == key;
+    }
+    match /subscriptionActivation/{key} {
+      allow create: if request.resource.data.keys().hasOnly(['generatorId','subscriberId','claimedBy']) &&
+        directNumericClaim(request.resource.data.subscriberId, key);
+      allow update: if resource.data.claimedBy == '' && resource.data.generatorId == gid(me()) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedBy']) &&
+        directNumericClaim(resource.data.subscriberId, key);
+      allow get: if (owner() && (!exists(activationPath(key)) || same(resource.data))) ||
+        (approved() && consumer(me()) && same(resource.data) && resource.data.claimedBy == '' &&
+          canUseActivation(resource.data) && get(billingSubscriberPath(resource.data.subscriberId)).data.get('activationKey','') == key &&
+          get(billingSubscriberPath(resource.data.subscriberId)).data.userId == '' &&
+          get(billingSubscriberPath(resource.data.subscriberId)).data.active == true);
+      allow create: if cycleOwner(request.resource.data) && activationKeyShape(key) &&
+        request.resource.data.keys().hasOnly(['generatorId','subscriberId','claimedBy','authorizedEmail']) &&
+        (request.resource.data.keys().hasAny(['authorizedEmail'])
+          ? validActivationEmail(request.resource.data)
+          : !getAfter(billingSubscriberPath(request.resource.data.subscriberId)).data.number.matches('^[0-9٠-٩۰-۹]{1,19}$')) &&
+        request.resource.data.claimedBy == '' &&
+        getAfter(billingSubscriberPath(request.resource.data.subscriberId)).data.generatorId == gid(me()) &&
+        getAfter(billingSubscriberPath(request.resource.data.subscriberId)).data.get('activationKey','') == key;
+      allow update: if cycleOwner(resource.data) && resource.data.claimedBy == '' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['authorizedEmail']) &&
+        validActivationEmail(request.resource.data) &&
+        getAfter(billingSubscriberPath(resource.data.subscriberId)).data.get('activationKey','') == key &&
+        getAfter(billingSubscriberPath(resource.data.subscriberId)).data.userId == '';
+      allow update: if approved() && consumer(me()) && same(resource.data) &&
+        resource.data.claimedBy == '' && canUseActivation(resource.data) &&
+        request.resource.data.claimedBy == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedBy']) &&
+        !exists(billingLinkPath(request.auth.uid)) &&
+        getAfter(billingLinkPath(request.auth.uid)).data.activationKey == key &&
+        getAfter(billingLinkPath(request.auth.uid)).data.subscriberId == resource.data.subscriberId &&
+        claimMatchesSubscriber(resource.data.subscriberId, key, request.auth.uid);
+    }
+    function preparedNumericActivation(sid, key) {
+      let ticket = getAfter(activationPath(key)).data;
+      return activationKeyShape(key) && ticket.generatorId == gid(me()) &&
+        ticket.subscriberId == sid && ticket.claimedBy == '' &&
+        validActivationEmail(ticket);
+    }
     match /billingSubscribers/{id} {
+      allow get: if approved() && consumer(me()) && same(resource.data) && resource.data.active == true &&
+        resource.data.userId == request.auth.uid &&
+        get(billingLinkPath(request.auth.uid)).data.subscriberId == id &&
+        get(billingLinkPath(request.auth.uid)).data.generatorId == gid(me());
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['userId','activationKey']) &&
+        directNumericClaim(id, request.resource.data.get('activationKey',''));
       allow get: if cycleOwner(resource.data) || (owner() && !exists(/databases/$(database)/documents/billingSubscribers/$(id)));
       allow list: if cycleOwner(resource.data);
-      allow create, update: if cycleOwner(request.resource.data) && (!exists(/databases/$(database)/documents/billingSubscribers/$(id)) || same(resource.data)) && request.resource.data.keys().hasOnly(['generatorId','name','phone','address','number','previousMilli','averageMilli','recentDifferences','readerUid','userId','active','lastRoundId','linkPending','qrCode']) && (!request.resource.data.keys().hasAny(['qrCode']) || request.resource.data.qrCode == 'generator-portal:meter:v1:' + id) && (!exists(/databases/$(database)/documents/billingSubscribers/$(id)) || !resource.data.keys().hasAny(['qrCode']) || request.resource.data.get('qrCode','') == resource.data.qrCode) && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 120 && request.resource.data.phone is string && request.resource.data.phone.size() <= 32 && request.resource.data.address is string && request.resource.data.address.size() <= 240 && request.resource.data.number is string && request.resource.data.previousMilli is int && request.resource.data.previousMilli >= 0 && request.resource.data.previousMilli <= 1000000000 && request.resource.data.averageMilli is int && request.resource.data.recentDifferences is list && request.resource.data.recentDifferences.size() <= 3 && request.resource.data.readerUid is string && request.resource.data.active is bool && request.resource.data.get('linkPending',false) is bool && (request.resource.data.userId == '' || consumerMember(request.resource.data.userId, gid(me())));
+      allow update: if cycleOwner(resource.data) && resource.data.active == true &&
+        resource.data.userId == '' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activationKey']) &&
+        preparedNumericActivation(id, request.resource.data.get('activationKey',''));
+      allow create, update: if cycleOwner(request.resource.data) && (!exists(/databases/$(database)/documents/billingSubscribers/$(id)) || same(resource.data)) && request.resource.data.keys().hasOnly(['generatorId','name','phone','address','number','previousMilli','averageMilli','recentDifferences','readerUid','userId','active','lastRoundId','linkPending','qrCode','activationKey']) && (!request.resource.data.keys().hasAny(['qrCode']) || request.resource.data.qrCode == 'generator-portal:meter:v1:' + id) && (!exists(/databases/$(database)/documents/billingSubscribers/$(id)) || !resource.data.keys().hasAny(['qrCode']) || request.resource.data.get('qrCode','') == resource.data.qrCode) && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 120 && request.resource.data.phone is string && request.resource.data.phone.size() <= 32 && (!exists(/databases/$(database)/documents/billingSubscribers/$(id)) || resource.data.userId == '' || request.resource.data.phone == resource.data.phone) && request.resource.data.address is string && request.resource.data.address.size() <= 240 && request.resource.data.number is string && request.resource.data.previousMilli is int && request.resource.data.previousMilli >= 0 && request.resource.data.previousMilli <= 1000000000 && request.resource.data.averageMilli is int && request.resource.data.recentDifferences is list && request.resource.data.recentDifferences.size() <= 3 && request.resource.data.readerUid is string && request.resource.data.active is bool && request.resource.data.get('linkPending',false) is bool && (request.resource.data.userId == '' || consumerMember(request.resource.data.userId, gid(me()))) && readerSubscriberViewFollows(id, request.resource.data) &&
+        (request.resource.data.get('activationKey','') == '' ||
+          (activationKeyShape(request.resource.data.activationKey) &&
+            getAfter(activationPath(request.resource.data.activationKey)).data.generatorId == gid(me()) &&
+            getAfter(activationPath(request.resource.data.activationKey)).data.subscriberId == id));
+      allow update: if approved() && consumer(me()) && same(resource.data) &&
+        resource.data.active == true && resource.data.userId == '' &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['userId']) &&
+        !exists(billingLinkPath(request.auth.uid)) &&
+        getAfter(billingLinkPath(request.auth.uid)).data.subscriberId == id &&
+        getAfter(billingLinkPath(request.auth.uid)).data.activationKey == resource.data.get('activationKey','') &&
+        activationBeforeAndAfter(resource.data.get('activationKey',''), id, request.auth.uid);
     }
     match /billingLinks/{uid} {
+      allow create: if signed() && uid == request.auth.uid &&
+        request.resource.data.keys().hasOnly(['generatorId','subscriberId','activationKey']) &&
+        directNumericClaim(request.resource.data.subscriberId, request.resource.data.activationKey);
       allow get: if (signed() && uid == request.auth.uid) || (owner() && consumerMember(uid,gid(me())));
       allow create: if cycleOwner(request.resource.data) && consumerMember(uid,gid(me())) && getAfter(/databases/$(database)/documents/billingSubscribers/$(request.resource.data.subscriberId)).data.userId == uid && request.resource.data.keys().hasOnly(['generatorId','subscriberId']);
+      allow create: if approved() && consumer(me()) && uid == request.auth.uid &&
+        request.resource.data.keys().hasOnly(['generatorId','subscriberId','activationKey']) &&
+        request.resource.data.generatorId == gid(me()) &&
+        request.resource.data.subscriberId is string &&
+        activationBeforeAndAfter(request.resource.data.activationKey, request.resource.data.subscriberId, uid) &&
+        claimMatchesSubscriber(request.resource.data.subscriberId, request.resource.data.activationKey, uid);
     }
     match /billingRounds/{id} {
       allow read: if cycleOwner(resource.data);
@@ -123,7 +262,7 @@ service cloud.firestore {
     }
     function paymentValid(data) {
       let bill=get(/databases/$(database)/documents/cycleBills/$(data.billId)).data;
-      return data.keys().hasOnly(['generatorId','billId','subscriberId','userId','roundId','amountAgorot','date','reference','method','status','sequence','submittedAt']) && data.generatorId == bill.generatorId && data.userId == bill.userId && data.subscriberId == bill.subscriberId && data.roundId == bill.roundId && data.status == 'pending' && data.sequence is int && data.sequence == bill.paymentSequence + 1 && data.amountAgorot is int && data.amountAgorot > 0 && data.amountAgorot <= bill.amountAgorot-bill.paidAgorot && data.date is int && data.date >= 946684800000 && data.date <= request.time.toMillis()+86400000 && data.reference is string && data.reference.size() > 0 && data.reference.size() <= 80 && data.method in ['cash','bank','wallet','other'] && data.submittedAt == request.time && bill.pendingPaymentId == '';
+      return data.keys().hasOnly(['generatorId','billId','subscriberId','userId','roundId','amountAgorot','date','reference','method','status','sequence','submittedAt']) && data.generatorId == bill.generatorId && (data.userId == bill.userId || (bill.userId == '' && data.userId == request.auth.uid && ownsActivatedSubscriber(bill))) && data.subscriberId == bill.subscriberId && data.roundId == bill.roundId && data.status == 'pending' && data.sequence is int && data.sequence == bill.paymentSequence + 1 && data.amountAgorot is int && data.amountAgorot > 0 && data.amountAgorot <= bill.amountAgorot-bill.paidAgorot && data.date is int && data.date >= 946684800000 && data.date <= request.time.toMillis()+86400000 && data.reference is string && data.reference.size() > 0 && data.reference.size() <= 80 && data.method in ['cash','bank','wallet','other','jawwalPay','bankOfPalestine'] && data.submittedAt == request.time && bill.pendingPaymentId == '';
     }
     match /cyclePayments/{id} {
       allow read: if cycleOwner(resource.data) || cycleOwn(resource.data);
@@ -159,7 +298,40 @@ service cloud.firestore {
     match /meterStaff/{uid} {
       allow read: if (owner() && same(resource.data)) || (signed() && uid == request.auth.uid);
       allow create: if signed() && uid == request.auth.uid && !exists(userPath(uid)) && request.resource.data.keys().hasOnly(['generatorId','name','active','inviteCode']) && request.resource.data.active == true && request.resource.data.name == getAfter(userPath(uid)).data.name && request.resource.data.generatorId == getAfter(userPath(uid)).data.generatorId && request.resource.data.inviteCode == getAfter(userPath(uid)).data.inviteCode && getAfter(userPath(uid)).data.role == 'meter_reader';
-      allow update: if owner() && same(resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active']) && request.resource.data.active == false && getAfter(userPath(uid)).data.status == 'suspended';
+      allow update: if (owner() && same(resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active']) &&
+        get(userPath(uid)).data.role == 'meter_reader' && same(get(userPath(uid)).data) &&
+        ((resource.data.active == true && request.resource.data.active == false &&
+          get(userPath(uid)).data.status == 'approved' && getAfter(userPath(uid)).data.status == 'suspended') ||
+         (resource.data.active == false && request.resource.data.active == true &&
+          get(userPath(uid)).data.status == 'suspended' && getAfter(userPath(uid)).data.status == 'approved'))) ||
+        (reader() && uid == request.auth.uid && same(resource.data) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']) &&
+          request.resource.data.name == getAfter(userPath(uid)).data.name);
+    }
+    function readerViewPath(id) {
+      return /databases/$(database)/documents/readerSubscriberViews/$(id);
+    }
+    function readerViewMatches(view, account) {
+      return account.active == true && view.generatorId == account.generatorId &&
+        view.readerUid == account.readerUid && view.name == account.name &&
+        (view.number == '' || (account.get('activationKey','') == '' && view.number == account.number)) && view.previousMilli == account.previousMilli;
+    }
+    // Old clients may still change unrelated fields, but must not leave an
+    // existing reader projection pointing to a reassigned subscriber.
+    function readerSubscriberViewFollows(id, account) {
+      return !exists(readerViewPath(id)) ||
+        (account.active == false && !existsAfter(readerViewPath(id))) ||
+        readerViewMatches(getAfter(readerViewPath(id)).data, account);
+    }
+    match /readerSubscriberViews/{id} {
+      allow read: if (owner() && same(resource.data)) ||
+        (reader() && same(resource.data) && resource.data.readerUid == request.auth.uid);
+      allow create, update: if owner() && same(request.resource.data) &&
+        (!exists(readerViewPath(id)) || same(resource.data)) &&
+        request.resource.data.keys().hasOnly(['generatorId','readerUid','name','number','previousMilli']) &&
+        readerViewMatches(request.resource.data,
+          getAfter(/databases/$(database)/documents/billingSubscribers/$(id)).data);
+      allow delete: if owner() && same(resource.data);
     }
     function openRound(data) {
       let round=get(/databases/$(database)/documents/readerRounds/$(data.generatorId)).data;
@@ -187,9 +359,20 @@ service cloud.firestore {
         (owner() || (!data.get('newMeter',false) && !data.keys().hasAny(['startingMilli','reason']))) &&
         (row.averageMilli == 0 || data.currentMilli - data.previousMilli <= row.averageMilli * 3 || data.confirmedJump);
     }
+    function linkedMeterReading(data) {
+      let link = get(billingLinkPath(request.auth.uid)).data;
+      let subscriber = get(billingSubscriberPath(link.subscriberId)).data;
+      return same(data) && link.generatorId == gid(me()) && data.subscriberId == link.subscriberId &&
+        subscriber.generatorId == link.generatorId && subscriber.active == true &&
+        subscriber.userId == request.auth.uid &&
+        subscriber.get('activationKey','') == link.get('activationKey','');
+    }
     match /meterReadings/{id} {
-      allow get: if (owner() && same(get(/databases/$(database)/documents/meterAssignments/$(id)).data)) || (reader() && assigned(get(/databases/$(database)/documents/meterAssignments/$(id)).data,id));
-      allow list: if (owner() && same(resource.data)) || assigned(resource.data,id);
+      allow get: if (owner() && same(get(/databases/$(database)/documents/meterAssignments/$(id)).data)) || (reader() && assigned(get(/databases/$(database)/documents/meterAssignments/$(id)).data,id)) || (approved() && consumer(me()) && linkedMeterReading(resource.data));
+      allow list: if (owner() && same(resource.data)) || assigned(resource.data,id) ||
+        (reader() && same(resource.data) && resource.data.readerUid == request.auth.uid &&
+          resource.data.updatedBy == request.auth.uid) ||
+        (approved() && consumer(me()) && linkedMeterReading(resource.data));
       allow create, update: if ((owner() && same(request.resource.data) && openRound(request.resource.data)) || assigned(request.resource.data,id)) && validReading(request.resource.data,id);
     }
 
@@ -198,7 +381,14 @@ service cloud.firestore {
         (owner() && consumer(resource.data) && same(resource.data)));
       allow list: if superAdmin() || (owner() && consumer(resource.data) && same(resource.data));
       allow create: if !request.resource.data.keys().hasAny(['password', 'passwordUpdatedAt']) && (superAdmin() || canEnroll(request.resource.data, uid) || invited(request.resource.data, uid));
-      allow update: if (owner() && same(resource.data) && resource.data.role == 'meter_reader' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','rejectionReason']) && request.resource.data.status == 'suspended' && request.resource.data.rejectionReason is string && request.resource.data.rejectionReason.size()>0 && getAfter(/databases/$(database)/documents/meterStaff/$(uid)).data.active == false) || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['password', 'passwordUpdatedAt']) && (superAdmin() ||
+      allow update: if (owner() && same(resource.data) && resource.data.role == 'meter_reader' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','rejectionReason']) &&
+        same(get(/databases/$(database)/documents/meterStaff/$(uid)).data) &&
+        ((resource.data.status == 'approved' && request.resource.data.status == 'suspended' && request.resource.data.rejectionReason is string && request.resource.data.rejectionReason.size()>0 &&
+          get(/databases/$(database)/documents/meterStaff/$(uid)).data.active == true &&
+          getAfter(/databases/$(database)/documents/meterStaff/$(uid)).data.active == false) ||
+         (resource.data.status == 'suspended' && request.resource.data.status == 'approved' && request.resource.data.rejectionReason == '' &&
+          get(/databases/$(database)/documents/meterStaff/$(uid)).data.active == false &&
+          getAfter(/databases/$(database)/documents/meterStaff/$(uid)).data.active == true))) || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['password', 'passwordUpdatedAt']) && (superAdmin() ||
         (signed() && uid == request.auth.uid && validContact(request.resource.data) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'address', 'phone', 'idNumber'])) ||
         (owner() && consumer(resource.data) && same(resource.data) && validContact(request.resource.data) &&
@@ -214,7 +404,7 @@ service cloud.firestore {
     }
     function validGeneratorState(data) {
       return data.get('operatingHours', 0) is int &&
-        data.get('operatingHours', 0) >= 0 && data.get('operatingHours', 0) <= 32767 &&
+        data.get('operatingHours', 0) >= 0 && data.get('operatingHours', 0) <= 131071 &&
         data.get('isOn', false) is bool && data.get('pricePerKwh', 2) is number && data.get('pricePerKwh', 2) >= 0;
     }
     function validGeneratorReview(data) {
@@ -266,7 +456,11 @@ service cloud.firestore {
         data.status == generator.status && data.subscriptionStatus == generator.subscriptionStatus;
     }
     match /generatorDirectory/{id} {
-      allow read: if signed();
+      allow get: if signed();
+      // Registration can list only the approved, active public directory.
+      // Private generator documents and subscriber data stay protected.
+      allow list: if signed() ||
+        (resource.data.status == 'approved' && resource.data.subscriptionStatus == 'active');
       allow create: if matchesDirectory(request.resource.data, getAfter(genPath(id)).data) &&
         (superAdmin() ||
           (signed() && !exists(userPath(request.auth.uid)) && !exists(genPath(id)) &&
@@ -292,7 +486,7 @@ service cloud.firestore {
         payment.amountMinor is int && payment.amountMinor > 0 && payment.amountMinor == bill.amount * 100 &&
         validEpoch(payment.date) && payment.date >= 946684800000 && payment.date <= request.time.toMillis()+86400000 &&
         payment.reference is string && payment.reference.size()>0 && payment.reference.size()<=80 &&
-        payment.method in ['cash','bank','wallet','other'] && validEpoch(payment.submittedAt) && payment.version is int && payment.version>0;
+        payment.method in ['cash','bank','wallet','other','jawwalPay','bankOfPalestine'] && validEpoch(payment.submittedAt) && payment.version is int && payment.version>0;
     }
     function validBillingSnapshot(data) {
       return !data.keys().hasAny(['amountAgorot','billingSnapshot']) ||
@@ -357,7 +551,36 @@ service cloud.firestore {
         request.resource.data.dailyUsage >= 0);
       allow delete: if superAdmin();
     }
+    function cyclePaymentNotice(id, data) {
+      let path = /databases/$(database)/documents/cyclePayments/$(data.sourceId);
+      let payment = getAfter(path).data;
+      return id == 'cycle_payment_' + data.sourceId && !exists(path) &&
+        payment.status == 'pending' && payment.userId == request.auth.uid &&
+        payment.generatorId == gid(me()) && payment.submittedAt == request.time;
+    }
+    function legacyPaymentNotice(id, data) {
+      let path = /databases/$(database)/documents/bills/$(data.sourceId);
+      let before = get(path).data;
+      let after = getAfter(path).data;
+      return data.legacyVersion is int &&
+        id == 'legacy_payment_' + data.sourceId + '_' + string(data.legacyVersion) &&
+        before.userId == request.auth.uid && before.generatorId == gid(me()) &&
+        before.status in ['pending','rejected'] && after.status == 'pendingReview' &&
+        after.payment.version == data.legacyVersion &&
+        after.payment.version == before.get('payment',{}).get('version',0) + 1;
+    }
+    function validPaymentNotice(id, data) {
+      return approved() && consumer(me()) && newTenant(data) &&
+        data.keys().hasOnly(['generatorId','userId','sourceId','legacyVersion','title','body','type','read','createdAt']) &&
+        data.type == 'paymentSubmitted' && data.read == false &&
+        validEpoch(data.createdAt) && data.sourceId is string &&
+        data.title == 'دفعة جديدة بانتظار المراجعة' &&
+        data.body == 'راجع الدفعة من صفحة الفواتير.' &&
+        data.userId == get(genPath(gid(me()))).data.ownerUid &&
+        (data.keys().hasAny(['legacyVersion']) ? legacyPaymentNotice(id,data) : cyclePaymentNotice(id,data));
+    }
     match /alerts/{id} {
+      allow create: if validPaymentNotice(id, request.resource.data);
       allow read: if superAdmin() || (signed() && same(resource.data) && resource.data.userId == request.auth.uid);
       allow create: if superAdmin() || (signed() && newTenant(request.resource.data) &&
         request.resource.data.keys().hasOnly(['generatorId', 'userId', 'title', 'body', 'type', 'read', 'createdAt']) &&

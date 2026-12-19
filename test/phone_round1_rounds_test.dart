@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:generator_portal/features/rounds/overview.dart';
+import 'package:generator_portal/features/rounds/owner_subscribers.dart';
 import 'package:generator_portal/features/rounds/repository.dart';
 import 'package:generator_portal/models/generator_model.dart';
 import 'package:generator_portal/models/user_model.dart';
@@ -36,17 +36,34 @@ void main() {
         (await f.db.collection('accountBalances').doc(sid).get()).data();
     await f.owner.repairLinks(sid);
     expect((await sub.get()).data()!['linkPending'], false);
-    await f.owner.editSubscriber(sid,
-        name: 'جديد', phone: '٠٥٩١٢٣٤٥٦٧', address: 'حي جديد', number: '2');
+    await expectLater(
+        f.owner.editSubscriber(sid,
+            name: 'جديد', phone: '٠٥٩١٢٣٤٥٦٧', address: 'حي جديد', number: '2'),
+        throwsStateError);
+    await f.owner
+        .editSubscriber(sid, name: 'جديد', address: 'حي جديد', number: '2');
     expect((await sub.get()).data()!['previousMilli'], 0);
     expect((await f.db.collection('accountBalances').doc(sid).get()).data(),
         balance);
   });
   for (final state in ['manual', 'pending', 'linked']) {
-    testWidgets('subscriber menu has one correct link action: $state',
+    testWidgets('subscriber menu hides all obsolete link actions: $state',
         (t) async {
       final f = BillingFixture();
       await f.seed();
+      final sid = await f.owner.addSubscriber(
+          name: 'اسم',
+          phone: '',
+          address: 'حي',
+          number: '1',
+          startingMilli: 20000,
+          userId: state == 'manual' ? '' : 'c');
+      if (state == 'pending') {
+        await f.db
+            .collection('billingSubscribers')
+            .doc(sid)
+            .update({'linkPending': true});
+      }
       final auth = MultiAuthFixture(AuthState(
           user: PhoneUser('o'),
           profile: UserProfile(
@@ -70,24 +87,16 @@ void main() {
           ],
           child: MaterialApp(
               theme: buildPortalTheme(Brightness.light),
-              home: Scaffold(
-                  body: SubscriberOverviewCard(id: 's', data: {
-                'name': 'اسم',
-                'number': '1',
-                'address': 'حي',
-                'phone': '',
-                'previousMilli': 20000,
-                'userId': state == 'manual' ? '' : 'c',
-                'linkPending': state == 'pending',
-                'readerUid': 'o'
-              })))));
+              home:
+                  Scaffold(body: OwnerSubscribersTab(onJumpToBill: (_) {})))));
       await t.pumpAndSettle();
-      await t.tap(find.byType(PopupMenuButton<String>));
+      await t.tap(find.descendant(
+          of: find.byKey(ValueKey(sid)),
+          matching: find.byType(PopupMenuButton<String>)));
       await t.pumpAndSettle();
-      expect(find.text('ربط بحساب'),
-          state == 'manual' ? findsOneWidget : findsNothing);
-      expect(find.text('إكمال الربط'),
-          state == 'pending' ? findsOneWidget : findsNothing);
+      expect(find.text('ربط بحساب'), findsNothing);
+      expect(find.text('فك الربط'), findsNothing);
+      expect(find.text('إكمال الربط'), findsNothing);
       expect(find.text('إسناد قارئ'), findsOneWidget);
       expect(find.text('تعديل'), findsOneWidget);
       expect(t.takeException(), isNull);

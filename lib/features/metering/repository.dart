@@ -16,15 +16,17 @@ class MeteringRepository {
       throw const FormatException('تاريخ انتهاء غير صالح');
     }
     final random = Random.secure();
-    final code =
-        List.generate(32, (_) => random.nextInt(16).toRadixString(16)).join();
+    final code = List.generate(
+      32,
+      (_) => random.nextInt(16).toRadixString(16),
+    ).join();
     await store.db.collection('meterInvites').doc(code).set({
       'generatorId': a.generatorId,
       'createdBy': a.uid,
       'createdAt': FieldValue.serverTimestamp(),
       'expiresAt': expiresAt,
       'revoked': false,
-      'usedBy': ''
+      'usedBy': '',
     });
     return code;
   }
@@ -39,11 +41,12 @@ class MeteringRepository {
     await ref.update({'revoked': true});
   }
 
-  Future<void> join(
-      {required String uid,
-      required String email,
-      required String code,
-      required String name}) async {
+  Future<void> join({
+    required String uid,
+    required String email,
+    required String code,
+    required String name,
+  }) async {
     if (store.currentUid() != uid ||
         name.trim().isEmpty ||
         name.length > 120 ||
@@ -78,19 +81,23 @@ class MeteringRepository {
         'subscriptionStatus': 'active',
         'ampereLimit': 0,
         'createdAt': DateTime.now().millisecondsSinceEpoch,
-        'inviteCode': code
+        'inviteCode': code,
       });
       tx.set(db.collection('meterStaff').doc(uid), {
         'name': name.trim(),
         'generatorId': gid,
         'active': true,
-        'inviteCode': code
+        'inviteCode': code,
       });
       tx.update(inv, {'usedBy': uid});
     });
   }
 
-  Future<void> revokeReader(String uid) async {
+  Future<void> revokeReader(String uid) => _setReaderActive(uid, false);
+
+  Future<void> restoreReader(String uid) => _setReaderActive(uid, true);
+
+  Future<void> _setReaderActive(String uid, bool active) async {
     final a = await store.requireOwner();
     final ref = store.db.collection('meterStaff').doc(uid);
     await store.db.runTransaction((tx) async {
@@ -98,17 +105,21 @@ class MeteringRepository {
       if (d.data()?['generatorId'] != a.generatorId) {
         throw StateError('العامل غير متاح');
       }
-      tx.update(ref, {'active': false});
+      if (d.data()?['active'] == active) return;
+      tx.update(ref, {'active': active});
       tx.update(store.db.collection('users').doc(uid), {
-        'status': 'suspended',
-        'rejectionReason': 'تم إلغاء صلاحية قراءة العدادات'
+        'status': active ? 'approved' : 'suspended',
+        'rejectionReason': active ? '' : 'تم إلغاء صلاحية قراءة العدادات',
       });
     });
   }
 
   /// Firestore checks the live assignment when the queued write reaches the server.
-  Future<void> saveAssigned(MeterAssignment row, int current,
-      {required bool confirmed}) async {
+  Future<void> saveAssigned(
+    MeterAssignment row,
+    int current, {
+    required bool confirmed,
+  }) async {
     if (store.currentUid() != row.readerUid ||
         current < row.previousMilli ||
         current > 1000000000 ||
@@ -119,11 +130,15 @@ class MeteringRepository {
   }
 
   /// A deterministic row id coalesces offline edits; metadata reports pending writes.
-  Future<void> save(MeterAssignment row, int current,
-      {bool confirmed = false}) async {
+  Future<void> save(
+    MeterAssignment row,
+    int current, {
+    bool confirmed = false,
+  }) async {
     if (current < row.previousMilli || current > 1000000000) {
       throw const FormatException(
-          'القراءة الحالية أقل من السابقة أو خارج النطاق');
+        'القراءة الحالية أقل من السابقة أو خارج النطاق',
+      );
     }
     if (row.abnormal(current) && !confirmed) {
       throw StateError('قراءة مرتفعة؛ يلزم التأكيد');
@@ -136,21 +151,27 @@ class MeteringRepository {
   }
 
   Future<void> _writeReading(
-    MeterAssignment row, String uid, int current, bool confirmed
+    MeterAssignment row,
+    String uid,
+    int current,
+    bool confirmed,
   ) => store.db.collection('meterReadings').doc(row.id).set({
-      'generatorId': row.generatorId,
-      'roundId': row.roundId,
-      'subscriberId': row.id.substring(row.roundId.length + 1),
-      'readerUid': row.readerUid,
-      'currentMilli': current,
-      'previousMilli': row.previousMilli,
-      'confirmedJump': confirmed,
-      'updatedBy': uid,
-      'updatedAt': FieldValue.serverTimestamp()
-    });
+    'generatorId': row.generatorId,
+    'roundId': row.roundId,
+    'subscriberId': row.id.substring(row.roundId.length + 1),
+    'readerUid': row.readerUid,
+    'currentMilli': current,
+    'previousMilli': row.previousMilli,
+    'confirmedJump': confirmed,
+    'updatedBy': uid,
+    'updatedAt': FieldValue.serverTimestamp(),
+  });
 
-  Future<int> parseAndSave(MeterAssignment row, String input,
-      {bool confirmed = false}) async {
+  Future<int> parseAndSave(
+    MeterAssignment row,
+    String input, {
+    bool confirmed = false,
+  }) async {
     final n = parseFixed(input, 3);
     await save(row, n, confirmed: confirmed);
     return n;

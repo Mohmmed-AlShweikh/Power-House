@@ -32,7 +32,8 @@ Future<UserProfile?> chooseConsumer(BuildContext context) =>
                           onPressed: () => Navigator.pop(context),
                           child: const Text('إلغاء'))
                     ])));
-Future<String?> chooseReader(BuildContext context) =>
+Future<String?> chooseReader(BuildContext context,
+        {bool includeOwner = true}) =>
     showPortalFormDialog<String>(
         context: context,
         builder: (_) => Consumer(
@@ -40,10 +41,11 @@ Future<String?> chooseReader(BuildContext context) =>
                     scrollable: true,
                     title: const Text('إسناد القراءة'),
                     content: Column(mainAxisSize: MainAxisSize.min, children: [
-                      ListTile(
-                          title: const Text('صاحب المولد'),
-                          onTap: () => Navigator.pop(
-                              context, ref.read(authProvider).user!.uid)),
+                      if (includeOwner)
+                        ListTile(
+                            title: const Text('صاحب المولد'),
+                            onTap: () => Navigator.pop(
+                                context, ref.read(authProvider).user!.uid)),
                       FeatureData(
                           value: ref.watch(meterStaffProvider),
                           retry: () => ref.invalidate(meterStaffProvider),

@@ -18,6 +18,7 @@ class UserProfile {
   final ApprovalStatus approvalStatus;
   final SubscriptionStatus subscriptionStatus;
   final int ampereLimit;
+  final bool requiresBillingActivation;
   final DateTime createdAt;
 
   const UserProfile({
@@ -32,6 +33,7 @@ class UserProfile {
     this.approvalStatus = ApprovalStatus.approved,
     this.subscriptionStatus = SubscriptionStatus.active,
     this.ampereLimit = 0,
+    this.requiresBillingActivation = false,
     required this.createdAt,
   });
 
@@ -51,6 +53,7 @@ class UserProfile {
       subscriptionStatus:
           _parseSubStatus(map['subscriptionStatus'] ?? 'active'),
       ampereLimit: map['ampereLimit'] ?? 0,
+      requiresBillingActivation: map['requiresBillingActivation'] == true,
       createdAt: _parseDate(map['createdAt']),
     );
   }
@@ -67,6 +70,7 @@ class UserProfile {
         'status': approvalStatus.name,
         'subscriptionStatus': subscriptionStatus.name,
         'ampereLimit': ampereLimit,
+        if (requiresBillingActivation) 'requiresBillingActivation': true,
         'createdAt': createdAt.millisecondsSinceEpoch,
       };
 
@@ -91,6 +95,7 @@ class UserProfile {
         approvalStatus: approvalStatus ?? this.approvalStatus,
         subscriptionStatus: subscriptionStatus ?? this.subscriptionStatus,
         ampereLimit: ampereLimit ?? this.ampereLimit,
+        requiresBillingActivation: requiresBillingActivation,
         createdAt: createdAt,
       );
 

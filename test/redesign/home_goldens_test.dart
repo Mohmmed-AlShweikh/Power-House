@@ -273,13 +273,12 @@ void main() {
             await tester.pumpAndSettle();
             expect(tester.takeException(), isNull);
           }
-          for (final label in ['الطلبات', 'ملفي']) {
-            await tester.tap(find.byKey(const ValueKey('nav-المزيد')));
-            await tester.pumpAndSettle();
-            await tester.tap(find.text(label).last);
-            await tester.pumpAndSettle();
-            expect(tester.takeException(), isNull);
-          }
+          await tester.tap(find.byKey(const ValueKey('nav-المزيد')));
+          await tester.pumpAndSettle();
+          expect(find.text('الطلبات'), findsNothing);
+          await tester.tap(find.text('ملفي').last);
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
           await tester.tap(find.byKey(const ValueKey('nav-المزيد')));
           await tester.pumpAndSettle();
           auditText(within: find.byKey(const ValueKey('admin-more-menu')));

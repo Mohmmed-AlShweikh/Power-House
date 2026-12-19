@@ -1,3 +1,5 @@
+import '../../../features/rounds/subscription_activation.dart';
+import 'subscription_activation_screen.dart';
 import '../../../services/firestore_reads.dart';
 import '../../../providers/tenant_provider.dart';
 import 'dart:async';
@@ -11,6 +13,7 @@ import '../../widgets/portal_components.dart';
 import '../../../services/local_notification_service.dart';
 import 'home_tab.dart';
 import 'usage_tab.dart';
+import 'readings_tab.dart';
 import 'bills_tab.dart';
 import 'profile_tab.dart';
 
@@ -53,12 +56,22 @@ class _ConsumerShellState extends ConsumerState<ConsumerShell> {
         _seenAlertIds.add(docId);
 
         final data = change.doc.data() as Map<String, dynamic>?;
-        if (data == null || docId.startsWith('cycle_')) continue;
+        if (data == null) continue;
 
         final createdAt = DateTime.fromMillisecondsSinceEpoch(
           (data['createdAt'] as int?) ?? 0,
         );
         if (createdAt.isBefore(_startTime)) continue;
+
+        if (data['type'] == 'newBill') {
+          if (mounted && ref.read(authProvider).profile?.uid == uid &&
+              data['read'] != true) {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+              const SnackBar(content: Text('وصلتك فاتورة جديدة')),
+            );
+          }
+          continue;
+        }
 
         final title = (data['title'] as String?) ?? 'تنبيه';
         final body = (data['body'] as String?) ?? '';
@@ -76,9 +89,20 @@ class _ConsumerShellState extends ConsumerState<ConsumerShell> {
   @override
   Widget build(BuildContext context) {
     ref.listen(authProvider, (_, __) => _startListening());
+    if (ref.watch(authProvider).profile?.requiresBillingActivation == true) {
+      final link = ref.watch(myBillingLinkProvider);
+      if (link.isLoading || link.hasError ||
+          link.valueOrNull?.data()?['generatorId'] != ref.watch(tenantIdProvider)) {
+        if (link.isLoading) {
+          return const Scaffold(body: Center(child: CircularProgressIndicator()));
+        }
+        return const SubscriptionActivationScreen();
+      }
+    }
     final tabs = [
       const HomeTab(),
       const UsageTab(),
+      const ConsumerReadingsTab(),
       const BillsTab(),
       const ProfileTab(),
     ];

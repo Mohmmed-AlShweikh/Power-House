@@ -56,7 +56,7 @@ class TenantStore {
   }
 
   void _validateEnrollment(String phone, String name, [String? sector]) {
-    if (contactError(phone,'',requiredPhone:true)!=null ||
+    if (contactError(phone,'',requiredPhone:sector != null)!=null ||
         name.trim().isEmpty ||
         name.trim().length > 120 ||
         (sector != null &&
@@ -172,6 +172,7 @@ class TenantStore {
       'credentialVersion': 2,
       if (email != null) 'email': email,
       'phone': phone,
+      'requiresBillingActivation': true,
       'role': 'user',
       'generatorId': generatorId,
       'status': 'approved',

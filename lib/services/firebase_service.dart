@@ -1,3 +1,4 @@
+import 'payment_alert.dart';
 import '../models/generator_schedule.dart';
 import 'contact_fields.dart';
 import '../features/finance/ledger.dart';
@@ -182,16 +183,29 @@ class FirebaseService {
       if (!['pending', 'rejected'].contains(data['status'])) {
         throw StateError('لا يمكن إعادة دفع فاتورة معتمدة');
       }
+      final version =
+          ((data['payment'] as Map?)?['version'] as num? ?? 0).toInt() + 1;
+      final ownerUid = (await tx.get(
+        _db.collection('generators').doc(who.generatorId),
+      )).data()?['ownerUid'] as String?;
       tx.update(ref, {
         'status': 'pendingReview',
         'payment': {
           ...payment.toMap(),
           'reference': payment.reference.trim(),
           'submittedAt': now,
-          'version':
-              ((data['payment'] as Map?)?['version'] as num? ?? 0).toInt() + 1
+          'version': version,
         }
       });
+      if (ownerUid != null && ownerUid.isNotEmpty) {
+        tx.set(_db.collection('alerts').doc('legacy_payment_${billId}_$version'),
+            paymentSubmittedAlert(
+              generatorId: who.generatorId,
+              ownerUid: ownerUid,
+              sourceId: billId,
+              legacyVersion: version,
+            ));
+      }
     });
   }
 

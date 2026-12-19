@@ -105,7 +105,8 @@ void main() {
       await boot(tester, const EnrollmentFormScreen(), brightness,
           auth: auth, role: UserRole.admin);
       await tester.enterText(find.byType(TextField).first, 'مولد الحي');
-      await tester.enterText(find.widgetWithText(TextField,'هاتف التواصل (مطلوب)'), '٠٥٩١٢٣٤٥٦٧');
+      await tester.enterText(
+          find.widgetWithText(TextField, 'هاتف التواصل (مطلوب)'), '٠٥٩١٢٣٤٥٦٧');
       await tester.enterText(find.byType(TextField).last, 'الرمال');
       await tapText(tester, 'إكمال التسجيل');
       expect(auth.submittedName, 'مولد الحي');
@@ -121,8 +122,9 @@ void main() {
           loading: false));
       await boot(tester, const EnrollmentFormScreen(), brightness,
           auth: auth, directory: const AsyncData([a, b]));
-      await tester.enterText(find.byType(TextField).first, 'أحمد');
-      await tester.enterText(find.widgetWithText(TextField,'هاتف التواصل (مطلوب)'), '0591234567');
+      expect(find.byType(TextField), findsOneWidget);
+      expect(find.text('الاسم الكامل'), findsNothing);
+      expect(find.text('هاتف التواصل (اختياري)'), findsNothing);
       await tester.tap(find.byType(DropdownButtonFormField<String>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('الرمال').last);
@@ -137,7 +139,7 @@ void main() {
       await tapText(tester, 'مولد النور');
       await tapText(tester, 'إكمال التسجيل');
       expect(auth.submittedGenerator, 'a');
-      expect(auth.submittedName, 'أحمد');
+      expect(auth.submittedName, 'مشترك');
     });
     testWidgets('pending/rejected status includes reason ${brightness.name}',
         (tester) async {

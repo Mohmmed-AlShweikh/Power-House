@@ -1,14 +1,16 @@
-import 'dart:math';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../models/bill_model.dart';
-import '../../../providers/auth_provider.dart';
-import '../../../providers/data_provider.dart';
+
+import '../../../features/billing_settings/models.dart';
+import '../../../features/billing_settings/providers.dart';
 import '../../../theme/portal_tokens.dart';
+import '../../widgets/notification_bell.dart';
+import '../../widgets/portal_chart.dart';
 import '../../widgets/portal_components.dart';
 import '../../widgets/portal_number.dart';
-import '../../widgets/portal_chart.dart';
-import '../../widgets/notification_bell.dart';
+import 'reading_history.dart';
 
 enum _Period { daily, weekly, monthly }
 
@@ -19,231 +21,297 @@ class UsageTab extends ConsumerStatefulWidget {
   ConsumerState<UsageTab> createState() => _UsageTabState();
 }
 
-class _UsageTabState extends ConsumerState<UsageTab>
-    with SingleTickerProviderStateMixin {
+class _UsageTabState extends ConsumerState<UsageTab> {
   _Period _period = _Period.monthly;
-  late final AnimationController _animCtrl;
-  late Animation<double> _anim;
-
-  @override
-  void initState() {
-    super.initState();
-    _animCtrl = AnimationController(
-      vsync: this,
-      duration: PortalTokens.motion,
-    );
-    _anim = CurvedAnimation(parent: _animCtrl, curve: Curves.easeOutCubic);
-    _animCtrl.forward();
-  }
-
-  @override
-  void dispose() {
-    _animCtrl.dispose();
-    super.dispose();
-  }
-
-  void _selectPeriod(_Period p) {
-    if (_period == p) return;
-    setState(() => _period = p);
-    _animCtrl.forward(from: 0);
-  }
 
   @override
   Widget build(BuildContext context) {
-    final profile = ref.watch(authProvider).profile;
-    final uid = profile?.uid ?? '';
-    final billsAsync = ref.watch(billsProvider(uid));
-    final history = ref.watch(consumptionHistoryProvider(uid));
+    final history = ref.watch(consumerReadingHistoryProvider);
+    final defaultUnit = history.readings.isEmpty
+        ? 'وحدة'
+        : ref.watch(billingSettingsProvider).valueOrNull?.unitName ?? 'وحدة';
+    final entries = <(DateTime?, String, int)>[
+      for (final reading in history.readings)
+        if (reading.used >= 0)
+          (reading.date, reading.unitName ?? defaultUnit, reading.used),
+      for (final bill in history.manual)
+        if (bill.kwh.isFinite && bill.kwh >= 0)
+          (bill.createdAt, bill.unitName, (bill.kwh * 1000).round()),
+    ];
+    final today = DateUtils.dateOnly(DateTime.now());
+    final cutoff = switch (_period) {
+      _Period.daily => DateTime(today.year, today.month, today.day - 6),
+      _Period.weekly => DateTime(today.year, today.month, today.day - 27),
+      _Period.monthly => null,
+    };
+    final byUnit = <String, Map<DateTime?, int>>{};
+    for (final (rawDate, unit, used) in entries) {
+      final date =
+          rawDate == null ? null : DateUtils.dateOnly(rawDate.toLocal());
+      if (cutoff != null &&
+          (date == null || date.isBefore(cutoff) || date.isAfter(today))) {
+        continue;
+      }
+      final key = date == null
+          ? null
+          : switch (_period) {
+              _Period.daily => date,
+              _Period.weekly =>
+                DateTime(date.year, date.month, date.day - (date.weekday - 1)),
+              _Period.monthly => DateTime(date.year, date.month),
+            };
+      byUnit
+          .putIfAbsent(unit, () => <DateTime?, int>{})
+          .update(key, (sum) => sum + used, ifAbsent: () => used);
+    }
+
     return PortalPage(
-        title: 'الاستهلاك',
-        subtitle: 'بيانات الاستهلاك',
-        actions: const [
-          NotificationBell()
-        ],
-        children: [
-          billsAsync.when(
-            data: (bills) {
-              if (bills.isEmpty) return const _EmptyUsage();
-              return _UsageBody(
-                  bills: bills,
-                  history: history,
-                  period: _period,
-                  anim: _anim,
-                  onPeriodChanged: _selectPeriod);
-            },
-            loading: () => const Padding(
-                padding: PortalTokens.pagePadding,
-                child: Center(child: CircularProgressIndicator())),
-            error: (_, __) => const _EmptyUsage(),
+      title: 'الاستهلاك',
+      subtitle: 'بيانات الاستهلاك',
+      actions: const [NotificationBell()],
+      children: [
+        if (history.failed) ...[
+          const PortalErrorState('تعذّر تحميل بعض بيانات الاستهلاك'),
+          TextButton(
+            onPressed: () => refreshConsumerReadingHistory(ref),
+            child: const Text('إعادة المحاولة'),
           ),
-        ]);
+        ],
+        if (entries.isEmpty)
+          if (history.loading)
+            const Center(child: CircularProgressIndicator())
+          else if (!history.failed)
+            const PortalEmptyState(
+              'لا توجد بيانات استهلاك بعد',
+              icon: Icons.bolt,
+            ),
+        if (entries.isNotEmpty) ...[
+          const PortalSection('الفترة'),
+          Wrap(
+            spacing: PortalTokens.sm,
+            children: [
+              for (final (period, label) in const [
+                (_Period.daily, 'يومي'),
+                (_Period.weekly, 'أسبوعي'),
+                (_Period.monthly, 'شهري'),
+              ])
+                ChoiceChip(
+                  label: Text(label),
+                  selected: _period == period,
+                  onSelected: (_) => setState(() => _period = period),
+                ),
+            ],
+          ),
+          const SizedBox(height: PortalTokens.md),
+          Text(
+            switch (_period) {
+              _Period.daily => 'آخر ٧ أيام حسب تاريخ التسجيل',
+              _Period.weekly => 'آخر ٢٨ يومًا حسب أسبوع التسجيل',
+              _Period.monthly => 'حسب شهر التسجيل',
+            },
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          const Text(
+            'فرق القراءة يُحسب كاملًا في تاريخ تسجيله. '
+            'الفواتير اليدوية تظهر بتاريخ إصدارها.',
+          ),
+          const SizedBox(height: PortalTokens.md),
+          if (byUnit.isEmpty)
+            const PortalEmptyState(
+              'لا يوجد استهلاك مسجّل في هذه الفترة',
+              icon: Icons.bolt,
+            ),
+          for (final entry in byUnit.entries)
+            _UsageChart(unit: entry.key, values: entry.value, period: _period),
+        ],
+      ],
+    );
   }
 }
 
-// ─── Body ──────────────────────────────────────────────────────────────────
-
-class _UsageBody extends StatelessWidget {
-  final List<Bill> bills;
-  final ConsumptionHistory history;
-  final _Period period;
-  final Animation<double> anim;
-  final void Function(_Period) onPeriodChanged;
-
-  const _UsageBody({
-    required this.bills,
-    required this.history,
+class _UsageChart extends StatelessWidget {
+  const _UsageChart({
+    required this.unit,
+    required this.values,
     required this.period,
-    required this.anim,
-    required this.onPeriodChanged,
   });
 
-  List<_DataPoint> _buildPoints() {
-    if (period == _Period.daily) {
-      return history.daily
-          .map((p) => _DataPoint(
-                label: p.label,
-                value: p.kwh,
-                cost: p.cost,
-                isToday: false,
-              ))
-          .toList();
-    }
-
-    if (period == _Period.weekly) {
-      return history.weekly
-          .map((p) => _DataPoint(
-                label: p.label,
-                value: p.kwh,
-                cost: p.cost,
-              ))
-          .toList();
-    }
-
-    return history.monthly
-        .map((p) => _DataPoint(label: p.label, value: p.kwh, cost: p.cost))
-        .toList();
-  }
+  final String unit;
+  final Map<DateTime?, int> values;
+  final _Period period;
 
   @override
   Widget build(BuildContext context) {
-    final points = _buildPoints();
-    final maxVal =
-        points.isEmpty ? 1.0 : points.map((p) => p.value).reduce(max);
-    final totalVal = points.fold(0.0, (s, p) => s + p.value);
-    final avgVal = points.isEmpty ? 0.0 : totalVal / points.length;
-
-    final unitName = bills.isEmpty ? 'وحدة' : bills.first.unitName;
-    String unit = period == _Period.daily ? '$unitName/يوم' : unitName;
-    String totalLabel = period == _Period.daily
-        ? 'آخر ٧ أيام'
-        : period == _Period.weekly
-            ? 'آخر ٤ أسابيع'
-            : 'إجمالي';
-    final text = Theme.of(context).textTheme;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      PortalPanel(
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('الاستهلاك الكلي', style: text.titleMedium),
-        const SizedBox(height: PortalTokens.md),
-        AnimatedBuilder(
-            animation: anim,
-            builder: (_, __) => PortalNumber(
-                '${(totalVal * anim.value).toStringAsFixed(1)} $unitName',
-                style: text.displaySmall)),
-        Text(totalLabel, style: text.bodySmall),
-        const SizedBox(height: PortalTokens.lg),
-        const Divider(),
-        PortalDataRow(
-            label: 'المتوسط',
-            value: '${avgVal.toStringAsFixed(1)} $unit',
-            icon: Icons.analytics_outlined),
-        PortalDataRow(
-            label: 'الأعلى',
-            value: '${maxVal.toStringAsFixed(1)} $unit',
-            icon: Icons.trending_up),
-      ])),
-      const PortalSection('الفترة'),
-      Row(children: [
-        for (final item in [
-          (_Period.daily, 'يومي'),
-          (_Period.weekly, 'أسبوعي'),
-          (_Period.monthly, 'شهري')
-        ])
-          Expanded(
-              child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: PortalTokens.xs),
-                  child: Semantics(
-                      selected: period == item.$1,
-                      child: OutlinedButton(
-                          style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: PortalTokens.sm),
-                              backgroundColor: period == item.$1
-                                  ? Theme.of(context)
-                                      .colorScheme
-                                      .primaryContainer
-                                  : null,
-                              side: BorderSide(
-                                  width: period == item.$1
-                                      ? PortalTokens.focusLine
-                                      : PortalTokens.line,
-                                  color: period == item.$1
-                                      ? Theme.of(context).colorScheme.primary
-                                      : Theme.of(context)
-                                          .colorScheme
-                                          .outlineVariant)),
-                          onPressed: () => onPeriodChanged(item.$1),
-                          child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                if (period == item.$1) ...[
-                                  const Icon(Icons.check,
-                                      size: PortalTokens.lg),
-                                  const SizedBox(width: PortalTokens.xs)
-                                ],
-                                Text(item.$2),
-                              ]))))),
-      ]),
-      PortalSection(
-          period == _Period.daily
-              ? 'آخر ٧ أيام'
-              : period == _Period.weekly
-                  ? 'آخر ٤ أسابيع'
-                  : 'الأشهر الأخيرة',
-          trailing: Text(unitName, style: text.labelMedium)),
-      PortalPanel(
-          child: AnimatedBuilder(
-              animation: anim,
-              builder: (_, __) => PortalBarChart(
-                  points: (period == _Period.monthly ? points.reversed : points)
-                      .map((p) => PortalChartPoint(p.label, p.value))
-                      .toList(),
-                  maximum: maxVal,
-                  progress: anim.value,
-                  horizontal: false))),
-    ]);
+    final dates = values.keys.toList()
+      ..sort((a, b) =>
+          a == null ? (b == null ? 0 : 1) : (b == null ? -1 : a.compareTo(b)));
+    final total = values.values.fold(0, (sum, used) => sum + used);
+    final maximum = values.values.fold(0, math.max) / 1000;
+    final points = [
+      for (final date in dates)
+        PortalChartPoint(
+          date == null
+              ? 'بدون تاريخ'
+              : period == _Period.monthly
+                  ? '${date.year}/${date.month}'
+                  : '${date.day}/${date.month}',
+          values[date]! / 1000,
+        ),
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: PortalTokens.md),
+      child: PortalPanel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('الاستهلاك الكلي'),
+            PortalNumber(
+              '${formatFixed(total, 3)} $unit',
+              style: Theme.of(context).textTheme.displaySmall,
+            ),
+            const SizedBox(height: PortalTokens.md),
+            PortalDataRow(
+              label: 'متوسط الفترات المسجّلة',
+              value:
+                  '${(total / (values.length * 1000)).toStringAsFixed(3)} $unit',
+              icon: Icons.analytics_outlined,
+            ),
+            PortalDataRow(
+              label: 'أعلى فترة مسجّلة',
+              value: '${maximum.toStringAsFixed(3)} $unit',
+              icon: Icons.trending_up,
+            ),
+            const SizedBox(height: PortalTokens.md),
+            ConsumerUsageLineChart(
+              points: points,
+              maximum: maximum,
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
-// ─── Data point ─────────────────────────────────────────────────────────────
+/// Points represent recorded totals only. Straight segments do not fill gaps
+/// with extra dates or estimated daily readings.
+class ConsumerUsageLineChart extends StatelessWidget {
+  const ConsumerUsageLineChart({
+    super.key,
+    required this.points,
+    required this.maximum,
+  });
 
-class _DataPoint {
-  final String label;
-  final double value;
-  final int cost;
-  final bool isToday;
-  const _DataPoint(
-      {required this.label,
-      required this.value,
-      required this.cost,
-      this.isToday = false});
+  final List<PortalChartPoint> points;
+  final double maximum;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Semantics(
+      label: 'رسم خطّي للاستهلاك المسجّل',
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          const plotHeight = 140.0;
+          final width = math.max(constraints.maxWidth, points.length * 76.0);
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: width,
+              child: Column(
+                children: [
+                  SizedBox(
+                    height: plotHeight,
+                    width: width,
+                    child: CustomPaint(
+                      painter: _UsageLinePainter(
+                        points: points,
+                        maximum: maximum,
+                        color: theme.colorScheme.primary,
+                        grid: theme.colorScheme.outlineVariant,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: PortalTokens.sm),
+                  Row(
+                    textDirection: TextDirection.ltr,
+                    children: [
+                      for (final point in points)
+                        Expanded(
+                          child: Column(
+                            children: [
+                              Text(point.label,
+                                  style: theme.textTheme.labelSmall),
+                              PortalNumber(
+                                point.value.toStringAsFixed(3),
+                                style: theme.textTheme.labelSmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
 }
 
-class _EmptyUsage extends StatelessWidget {
-  const _EmptyUsage();
+class _UsageLinePainter extends CustomPainter {
+  const _UsageLinePainter({
+    required this.points,
+    required this.maximum,
+    required this.color,
+    required this.grid,
+  });
+
+  final List<PortalChartPoint> points;
+  final double maximum;
+  final Color color, grid;
+
   @override
-  Widget build(BuildContext context) =>
-      const PortalEmptyState('لا توجد بيانات استهلاك بعد', icon: Icons.bolt);
+  void paint(Canvas canvas, Size size) {
+    const padding = 8.0;
+    final height = size.height - 2 * padding;
+    final rule = Paint()..color = grid;
+    for (var i = 0; i <= 2; i++) {
+      final y = padding + height * i / 2;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), rule);
+    }
+    if (points.isEmpty) return;
+    final scale = maximum > 0 ? maximum : 1.0;
+    final step = size.width / points.length;
+    final offsets = [
+      for (var i = 0; i < points.length; i++)
+        Offset(
+            step * (i + .5), padding + height * (1 - points[i].value / scale)),
+    ];
+    final path = Path()..moveTo(offsets.first.dx, offsets.first.dy);
+    for (final point in offsets.skip(1)) {
+      path.lineTo(point.dx, point.dy);
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5
+        ..strokeJoin = StrokeJoin.round,
+    );
+    final dot = Paint()..color = color;
+    for (final point in offsets) {
+      canvas.drawCircle(point, 4, dot);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_UsageLinePainter oldDelegate) =>
+      oldDelegate.points != points ||
+      oldDelegate.maximum != maximum ||
+      oldDelegate.color != color ||
+      oldDelegate.grid != grid;
 }

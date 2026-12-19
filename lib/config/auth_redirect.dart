@@ -9,6 +9,7 @@ String? authRedirect({
   required bool loggedIn,
   required UserProfile? profile,
   bool needsRegistration = false,
+  bool pendingReaderEnrollment = false,
   bool tenantLoading = false,
   bool tenantAvailable = true,
   bool accountError = false,
@@ -17,7 +18,10 @@ String? authRedirect({
     return path == '/splash' ? null : '/splash';
   }
   if (loggedIn && needsRegistration) {
-    return {'/onboarding','/reader-join'}.contains(path) ? null : '/onboarding';
+    final enrollment = pendingReaderEnrollment
+        ? '/reader-registration-retry'
+        : '/onboarding';
+    return path == enrollment ? null : enrollment;
   }
   if (loggedIn && accountError) {
     return path == '/account-status' ? null : '/account-status';
@@ -47,7 +51,6 @@ String? authRedirect({
             if (profile.role == UserRole.admin) ...['/billing-settings','/meter-staff','/rounds','/finance','/distribution']
           };
     if(profile.role == UserRole.admin && (path.startsWith('/round/') || path.startsWith('/bill-sharing/') || path == '/cycle-statement')) return null;
-    if(profile.role == UserRole.consumer && path == '/cycle-statement') return null;
     return allowed.contains(path) ? null : correctPath;
   } else if (!loading &&
       path != '/login' &&
